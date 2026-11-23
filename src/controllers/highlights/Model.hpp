@@ -29,7 +29,8 @@ public:
     enum Column {
         Enabled = 0,
         Sound = 1,
-        Name = 2,
+        Mentions = 2,
+        Name = 3,
         COUNT,
     };
 

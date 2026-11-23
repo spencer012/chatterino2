@@ -14,6 +14,8 @@
 
 namespace chatterino::highlights {
 
+using namespace Qt::StringLiterals;
+
 Model::Model(QObject *parent)
     : SignalVectorModel<AnyHighlight>(Column::COUNT, parent)
 {
@@ -134,6 +136,19 @@ void Model::updateRow(const AnyHighlight &highlight,
     setStringItem(row[Column::Name], getName(highlight), false);
     setStringItem(row[Column::Sound], "");
     row[Column::Sound]->setData(soundIcon, Qt::DecorationRole);
+
+    // "@" marks highlights whose messages are copied to /mentions
+    auto showInMentions = shouldShowInMentions(highlight);
+    setStringItem(row[Column::Mentions], showInMentions ? u"@"_s : QString{},
+                  false);
+    row[Column::Mentions]->setData(showInMentions
+                                       ? u"Shown in /mentions"_s
+                                       : u"Not shown in /mentions"_s,
+                                   Qt::ToolTipRole);
+    row[Column::Mentions]->setData(Qt::AlignCenter, Qt::TextAlignmentRole);
+    QFont mentionsFont;
+    mentionsFont.setBold(true);
+    row[Column::Mentions]->setData(mentionsFont, Qt::FontRole);
 }
 
 AnyHighlight Model::getItemFromRow(std::vector<QStandardItem *> &row,

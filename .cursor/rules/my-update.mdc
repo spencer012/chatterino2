@@ -365,3 +365,9 @@ This is a fork of an existing open source project with some custom functionality
      - A target that isn't a Twitch login/URL (e.g. `/streamlink` with another site) is never cached and behaves as before. Shift (best) and non-Choose qualities never list qualities and are unchanged.
      - The listing runs against `twitch.tv/<login>` (Streamlink) or the bare login (TwitchPipe). The quality popup still receives the URL/target of the click.
      - The raid banner button, toasts, hotkey and `/streamlink` use the cache when an entry exists but don't prefetch.
+
+17. **Mentions column in the highlights table**
+   - **Feature**: Settings > Highlights has a narrow column between the sound icon and the name. It shows a bold `@` when the highlight's "Show message in mentions" is on (stored value, or the type's default when unset) and is blank otherwise; hovering says "Shown in /mentions" or "Not shown in /mentions".
+   - **Files Modified**:
+     - `src/controllers/highlights/Model.hpp/.cpp` - `Column::Mentions` (Name moved to 3), filled from `shouldShowInMentions()`.
+     - `src/widgets/settingspages/HighlightingWidget.cpp` - Fixed width for the column so it doesn't collapse when no row has the `@`.

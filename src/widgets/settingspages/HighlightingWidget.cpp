@@ -128,6 +128,12 @@ HighlightingWidget::HighlightingWidget()
             45);  // magic number to ensure we're wide enough with text + icon. might not work super well on other platforms / DPIs? idk!
     view->horizontalHeader()->setSectionResizeMode(
         highlights::Model::Column::Sound, QHeaderView::ResizeToContents);
+    // Fixed so the column doesn't collapse when no highlight shows in mentions
+    view->horizontalHeader()->setSectionResizeMode(
+        highlights::Model::Column::Mentions, QHeaderView::Fixed);
+    view->horizontalHeader()->resizeSection(
+        highlights::Model::Column::Mentions,
+        view->horizontalHeader()->fontMetrics().horizontalAdvance("@") + 16);
     view->horizontalHeader()->setSectionResizeMode(
         highlights::Model::Column::Name, QHeaderView::Stretch);
 
