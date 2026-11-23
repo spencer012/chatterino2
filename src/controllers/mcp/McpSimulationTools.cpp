@@ -33,10 +33,6 @@ using namespace Qt::StringLiterals;
 
 namespace {
 
-/// Default and maximum number of messages per channel a simulation looks at
-constexpr int DEFAULT_SCAN = 5000;
-constexpr int MAX_SCAN = 50000;
-
 struct NamedCheck {
     QString name;
     HighlightCheck check;
@@ -385,37 +381,46 @@ Outcome evaluate(const Config &config, const Message &message,
     return outcome;
 }
 
-/// Calls `fn(message, channel)` for the newest `scan` user messages of each
-/// channel
-void forEachUserMessage(
-    const std::vector<ChannelPtr> &channels, int scan, const QString &user,
-    const std::function<void(const MessagePtr &, Channel *)> &fn)
+/// Calls `fn(message, channel)` for the user messages among the newest
+/// `scan` messages of each channel (all loaded messages when `scan` is 0),
+/// then `finish`. Runs in slices so big histories don't freeze the UI.
+void forEachUserMessage(std::vector<ChannelPtr> channels, int scan,
+                        const QString &user,
+                        std::function<void(const MessagePtr &, Channel *)> fn,
+                        std::function<void()> finish)
 {
-    for (const auto &channel : channels)
-    {
-        auto snapshot = channel->getMessageSnapshot();
-        std::vector<MessagePtr> messages;
-        for (const auto &m : snapshot)
-        {
+    forEachMessageSliced(
+        std::move(channels), static_cast<size_t>(std::max(scan, 0)),
+        [user, fn = std::move(fn)](const MessagePtr &m, Channel *channel) {
             if (!isUserMessage(*m))
             {
-                continue;
+                return true;
             }
             if (!user.isEmpty() &&
                 m->loginName.compare(user, Qt::CaseInsensitive) != 0 &&
                 m->displayName.compare(user, Qt::CaseInsensitive) != 0)
             {
-                continue;
+                return true;
             }
-            messages.push_back(m);
-        }
-        auto first = std::max<qsizetype>(
-            0, static_cast<qsizetype>(messages.size()) - scan);
-        for (auto i = first; i < static_cast<qsizetype>(messages.size()); ++i)
-        {
-            fn(messages[i], channel.get());
-        }
-    }
+            fn(m, channel);
+            return true;
+        },
+        std::move(finish));
+}
+
+/// Reads the "scan" argument: 0 (the default) means every loaded message
+int scanArgument(const QJsonObject &a)
+{
+    return std::max(args::integer(a, "scan", 0), 0);
+}
+
+QJsonObject scanSchema(const char *what)
+{
+    return schema::integer(
+        u"Only %1 the newest this many messages per channel. Default: all "
+        u"loaded messages, however many a split keeps (it can be up to "
+        u"1,000,000; big scans run in small steps so Chatterino stays "
+        u"responsive, but take longer)."_s.arg(QString::fromLatin1(what)));
 }
 
 QJsonObject proposalProperties()
@@ -470,9 +475,7 @@ std::vector<Tool> makeSimulationTools()
                 {"channel",
                  schema::string("Channel name. Default: all open channels.")},
                 {"user", schema::string("Only test messages from this user")},
-                {"scan",
-                 schema::integer("Newest messages per channel to test. "
-                                 "Default 5000.")},
+                {"scan", scanSchema("test")},
                 {"show",
                  schema::integer("How many matching messages to return. "
                                  "Default 30.")},
@@ -493,8 +496,6 @@ std::vector<Tool> makeSimulationTools()
                         u"Invalid filter: %1"_s.arg(error->message)));
                     return;
                 }
-                const auto &filter = std::get<filters::Filter>(res);
-
                 auto channelName = args::string(a, "channel");
                 auto channels = channelsFor(channelName);
                 if (!channelName.isEmpty() && channels.empty())
@@ -503,65 +504,80 @@ std::vector<Tool> makeSimulationTools()
                         u"Channel \"%1\" is not open"_s.arg(channelName)));
                     return;
                 }
-                auto scan = std::clamp(args::integer(a, "scan", DEFAULT_SCAN),
-                                       1, MAX_SCAN);
                 auto show = std::clamp(args::integer(a, "show", 30), 0, 500);
                 auto nonMatching = args::boolean(a, "show_non_matching", false);
                 auto lines = wantsLines(a);
 
-                qsizetype scanned = 0;
-                qsizetype matched = 0;
-                std::map<QString, int> byUser;
-                std::vector<MessagePtr> shown;
-                forEachUserMessage(
-                    channels, scan, args::string(a, "user"),
-                    [&](const MessagePtr &m, Channel *channel) {
-                        ++scanned;
-                        auto copy = preHighlightCopy(*m);
-                        bool isMatch =
-                            filter
-                                .execute({.message = *copy, .channel = channel})
-                                .toBool();
-                        if (isMatch)
-                        {
-                            ++matched;
-                            ++byUser[m->loginName];
-                        }
-                        if (isMatch != nonMatching)
-                        {
-                            shown.push_back(m);
-                        }
-                    });
+                struct State {
+                    explicit State(filters::Filter f)
+                        : filter(std::move(f))
+                    {
+                    }
+                    filters::Filter filter;
+                    qsizetype scanned = 0;
+                    qsizetype matched = 0;
+                    std::map<QString, int> byUser;
+                    std::vector<MessagePtr> shown;
+                };
+                auto state = std::make_shared<State>(
+                    std::get<filters::Filter>(std::move(res)));
 
-                std::vector<std::pair<QString, int>> users(byUser.begin(),
-                                                           byUser.end());
-                std::ranges::sort(users, [](const auto &l, const auto &r) {
-                    return l.second > r.second;
-                });
-                QJsonArray topUsers;
-                for (size_t i = 0; i < users.size() && i < 25; ++i)
-                {
-                    topUsers.append(QJsonObject{
-                        {"user", users[i].first},
-                        {"matches", users[i].second},
-                    });
-                }
-                QJsonArray messages;
-                auto first = std::max<qsizetype>(
-                    0, static_cast<qsizetype>(shown.size()) - show);
-                for (auto i = first; i < static_cast<qsizetype>(shown.size());
-                     ++i)
-                {
-                    messages.append(formatMessage(*shown[i], lines));
-                }
+                auto visit = [state, nonMatching](const MessagePtr &m,
+                                                  Channel *channel) {
+                    ++state->scanned;
+                    auto copy = preHighlightCopy(*m);
+                    bool isMatch =
+                        state->filter
+                            .execute({.message = *copy, .channel = channel})
+                            .toBool();
+                    if (isMatch)
+                    {
+                        ++state->matched;
+                        ++state->byUser[m->loginName];
+                    }
+                    if (isMatch != nonMatching)
+                    {
+                        state->shown.push_back(m);
+                    }
+                };
 
-                done(ToolResult::ok(QJsonObject{
-                    {"scanned", scanned},
-                    {"matched", matched},
-                    {"topUsers", topUsers},
-                    {nonMatching ? "nonMatchingMessages" : "matchingMessages",
-                     messages},
-                }));
+                auto finish = [state, show, nonMatching, lines, done] {
+                    const auto &shown = state->shown;
+                    std::vector<std::pair<QString, int>> users(
+                        state->byUser.begin(), state->byUser.end());
+                    std::ranges::sort(users, [](const auto &l, const auto &r) {
+                        return l.second > r.second;
+                    });
+                    QJsonArray topUsers;
+                    for (size_t i = 0; i < users.size() && i < 25; ++i)
+                    {
+                        topUsers.append(QJsonObject{
+                            {"user", users[i].first},
+                            {"matches", users[i].second},
+                        });
+                    }
+                    QJsonArray messages;
+                    auto first = std::max<qsizetype>(
+                        0, static_cast<qsizetype>(shown.size()) - show);
+                    for (auto i = first;
+                         i < static_cast<qsizetype>(shown.size()); ++i)
+                    {
+                        messages.append(formatMessage(*shown[i], lines));
+                    }
+
+                    done(ToolResult::ok(QJsonObject{
+                        {"scanned", state->scanned},
+                        {"matched", state->matched},
+                        {"topUsers", topUsers},
+                        {nonMatching ? "nonMatchingMessages"
+                                     : "matchingMessages",
+                         messages},
+                    }));
+                };
+
+                forEachUserMessage(std::move(channels), scanArgument(a),
+                                   args::string(a, "user"), std::move(visit),
+                                   std::move(finish));
             },
     });
 
@@ -571,9 +587,7 @@ std::vector<Tool> makeSimulationTools()
         schema::string("Channel name. Default: all open channels."));
     simulateProperties.insert(
         "user", schema::string("Only look at messages from this user"));
-    simulateProperties.insert(
-        "scan", schema::integer("Newest messages per channel to compare. "
-                                "Default 5000."));
+    simulateProperties.insert("scan", scanSchema("compare"));
     simulateProperties.insert(
         "show", schema::integer("How many changed messages to return. "
                                 "Default 50."));
@@ -607,9 +621,6 @@ std::vector<Tool> makeSimulationTools()
                     done(ToolResult::fail(*error));
                     return;
                 }
-                auto &after = std::get<Config>(proposed);
-                auto before = currentConfig();
-
                 auto channelName = args::string(a, "channel");
                 auto channels = channelsFor(channelName);
                 if (!channelName.isEmpty() && channels.empty())
@@ -618,33 +629,48 @@ std::vector<Tool> makeSimulationTools()
                         u"Channel \"%1\" is not open"_s.arg(channelName)));
                     return;
                 }
-                auto scan = std::clamp(args::integer(a, "scan", DEFAULT_SCAN),
-                                       1, MAX_SCAN);
-                auto show = std::clamp(args::integer(a, "show", 50), 0, 500);
 
-                qsizetype scanned = 0;
-                qsizetype changed = 0;
-                qsizetype currentMismatch = 0;
-                QJsonObject counts{
-                    {"newlyHighlighted", 0},
-                    {"noLongerHighlighted", 0},
-                    {"newlyBlocked", 0},
-                    {"mentionsChanged", 0},
-                    {"colorChanged", 0},
+                struct State {
+                    Config before;
+                    Config after;
+                    int show = 0;
+                    bool lines = false;
+                    QDateTime lastChange;
+                    qsizetype scanned = 0;
+                    qsizetype changed = 0;
+                    qsizetype currentMismatch = 0;
+                    qsizetype olderSettings = 0;
+                    QJsonObject counts{
+                        {"newlyHighlighted", 0}, {"noLongerHighlighted", 0},
+                        {"newlyBlocked", 0},     {"mentionsChanged", 0},
+                        {"colorChanged", 0},
+                    };
+                    QJsonArray examples;
+                    QJsonArray mismatchExamples;
                 };
-                auto bump = [&counts](const char *key) {
-                    counts[key] = counts[key].toInt() + 1;
-                };
-                QJsonArray examples;
-                QJsonArray mismatchExamples;
-                qsizetype olderSettings = 0;
-                auto lastChange = lastHighlightSettingsChange();
-                auto lines = wantsLines(a);
+                auto state = std::make_shared<State>();
+                state->before = currentConfig();
+                state->after = std::get<Config>(std::move(proposed));
+                state->show = std::clamp(args::integer(a, "show", 50), 0, 500);
+                state->lines = wantsLines(a);
+                state->lastChange = lastHighlightSettingsChange();
 
-                forEachUserMessage(
-                    channels, scan, args::string(a, "user"),
-                    [&](const MessagePtr &m, Channel *channel) {
-                        ++scanned;
+                auto visit =
+                    [state](const MessagePtr &m, Channel *channel) {
+                        const auto &before = state->before;
+                        const auto &after = state->after;
+                        const auto &lastChange = state->lastChange;
+                        auto lines = state->lines;
+                        auto &olderSettings = state->olderSettings;
+                        auto &currentMismatch = state->currentMismatch;
+                        auto &mismatchExamples = state->mismatchExamples;
+                        auto &changed = state->changed;
+                        auto &examples = state->examples;
+                        auto show = state->show;
+                        auto bump = [&counts = state->counts](const char *key) {
+                            counts[key] = counts[key].toInt() + 1;
+                        };
+                        ++state->scanned;
                         auto copy = preHighlightCopy(*m);
                         auto was = evaluate(before, *copy, channel, false);
                         auto will = evaluate(after, *copy, channel, false);
@@ -707,29 +733,39 @@ std::vector<Tool> makeSimulationTools()
                                      .toJson()},
                             });
                         }
-                    });
+                    };
 
-                QJsonObject result{
-                    {"scanned", scanned},
-                    {"changed", changed},
-                    {"counts", counts},
-                    {"examples", examples},
-                    {"currentMismatch", currentMismatch},
-                    {"olderSettingsMessages", olderSettings},
-                    {"proposedHighlightChecks",
-                     static_cast<qint64>(after.checks.size())},
-                    {"proposedIgnorePhrases",
-                     static_cast<qint64>(after.ignores.size())},
-                    {"currentHighlightChecks",
-                     static_cast<qint64>(before.checks.size())},
-                    {"currentIgnorePhrases",
-                     static_cast<qint64>(before.ignores.size())},
+                auto finish = [state, done] {
+                    const auto &before = state->before;
+                    const auto &after = state->after;
+                    const auto &mismatchExamples = state->mismatchExamples;
+                    QJsonObject result{
+                        {"scanned", state->scanned},
+                        {"changed", state->changed},
+                        {"counts", state->counts},
+                        {"examples", state->examples},
+                        {"currentMismatch", state->currentMismatch},
+                        {"olderSettingsMessages", state->olderSettings},
+                        {"proposedHighlightChecks",
+                         static_cast<qint64>(after.checks.size())},
+                        {"proposedIgnorePhrases",
+                         static_cast<qint64>(after.ignores.size())},
+                        {"currentHighlightChecks",
+                         static_cast<qint64>(before.checks.size())},
+                        {"currentIgnorePhrases",
+                         static_cast<qint64>(before.ignores.size())},
+                    };
+                    if (!mismatchExamples.isEmpty())
+                    {
+                        result.insert("currentMismatchExamples",
+                                      mismatchExamples);
+                    }
+                    done(ToolResult::ok(result));
                 };
-                if (!mismatchExamples.isEmpty())
-                {
-                    result.insert("currentMismatchExamples", mismatchExamples);
-                }
-                done(ToolResult::ok(result));
+
+                forEachUserMessage(std::move(channels), scanArgument(a),
+                                   args::string(a, "user"), std::move(visit),
+                                   std::move(finish));
             },
     });
 
