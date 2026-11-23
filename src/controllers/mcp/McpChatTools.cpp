@@ -18,6 +18,8 @@
 #include "providers/twitch/TwitchIrcServer.hpp"
 #include "singletons/Settings.hpp"
 
+#include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QTimer>
@@ -68,8 +70,7 @@ QJsonObject channelToJson(const ChannelPtr &channel)
 {
     QJsonObject o{
         {"name", channel->getName()},
-        {"messages",
-         static_cast<qint64>(channel->getMessageSnapshot().size())},
+        {"messages", static_cast<qint64>(channel->countMessages())},
     };
     if (auto *tc = dynamic_cast<TwitchChannel *>(channel.get()))
     {
@@ -158,6 +159,97 @@ bool isUserMessage(const Message &message)
     return !message.loginName.isEmpty() &&
            !message.flags.has(MessageFlag::System) &&
            !message.flags.has(MessageFlag::Timeout);
+}
+
+namespace {
+
+/// How long one slice of a message scan runs before the event loop gets to
+/// handle input and painting again
+constexpr qint64 SCAN_SLICE_MS = 15;
+
+struct SlicedScan {
+    std::vector<ChannelPtr> channels;
+    size_t newest = 0;
+    std::function<bool(const MessagePtr &, Channel *)> visit;
+    std::function<void()> finish;
+
+    size_t channelIndex = 0;
+    bool loaded = false;
+    std::vector<MessagePtr> snapshot;
+    size_t messageIndex = 0;
+
+    /// Scans until the time slice is used up. Returns true when done.
+    bool step()
+    {
+        QElapsedTimer timer;
+        timer.start();
+        int sinceCheck = 0;
+        while (this->channelIndex < this->channels.size())
+        {
+            auto &channel = this->channels[this->channelIndex];
+            if (!this->loaded)
+            {
+                this->snapshot = this->newest > 0
+                                     ? channel->getMessageSnapshot(this->newest)
+                                     : channel->getMessageSnapshot();
+                this->messageIndex = 0;
+                this->loaded = true;
+            }
+            while (this->messageIndex < this->snapshot.size())
+            {
+                if (!this->visit(this->snapshot[this->messageIndex++],
+                                 channel.get()))
+                {
+                    break;
+                }
+                if (++sinceCheck >= 64)
+                {
+                    sinceCheck = 0;
+                    if (timer.elapsed() >= SCAN_SLICE_MS)
+                    {
+                        return false;
+                    }
+                }
+            }
+            this->snapshot.clear();
+            this->loaded = false;
+            ++this->channelIndex;
+            if (timer.elapsed() >= SCAN_SLICE_MS)
+            {
+                return this->channelIndex >= this->channels.size();
+            }
+        }
+        return true;
+    }
+};
+
+void runSlicedScan(const std::shared_ptr<SlicedScan> &scan)
+{
+    if (scan->step())
+    {
+        auto finish = std::move(scan->finish);
+        scan->visit = nullptr;
+        finish();
+        return;
+    }
+    QTimer::singleShot(0, QCoreApplication::instance(), [scan] {
+        runSlicedScan(scan);
+    });
+}
+
+}  // namespace
+
+void forEachMessageSliced(
+    std::vector<ChannelPtr> channels, size_t newest,
+    std::function<bool(const MessagePtr &, Channel *)> visit,
+    std::function<void()> finish)
+{
+    auto scan = std::make_shared<SlicedScan>();
+    scan->channels = std::move(channels);
+    scan->newest = newest;
+    scan->visit = std::move(visit);
+    scan->finish = std::move(finish);
+    runSlicedScan(scan);
 }
 
 QJsonObject messageToJson(const Message &message)
@@ -299,9 +391,8 @@ std::vector<Tool> makeChatTools()
                     {
                         special.append(QJsonObject{
                             {"name", name},
-                            {"messages", static_cast<qint64>(
-                                             channel->getMessageSnapshot()
-                                                 .size())},
+                            {"messages",
+                             static_cast<qint64>(channel->countMessages())},
                         });
                     }
                 }
@@ -378,152 +469,159 @@ std::vector<Tool> makeChatTools()
                     std::clamp(args::integer(a, "limit", 100), 1, 2000);
                 auto beforeId = args::string(a, "before_id");
 
-                std::vector<MessagePtr> matched;
-                qsizetype scanned = 0;
-                for (const auto &channel : channels)
-                {
-                    auto snapshot = channel->getMessageSnapshot();
-                    auto end = snapshot.end();
-                    if (!beforeId.isEmpty())
-                    {
-                        auto it = std::ranges::find_if(
-                            snapshot, [&](const MessagePtr &m) {
-                                return m->id == beforeId;
-                            });
-                        if (it != snapshot.end())
-                        {
-                            end = it;
-                        }
-                        else if (channels.size() == 1)
-                        {
-                            end = snapshot.begin();
-                        }
-                    }
-                    for (auto it = snapshot.begin(); it != end; ++it)
-                    {
-                        const auto &m = **it;
-                        ++scanned;
-                        if (!includeSystem && !isUserMessage(m))
-                        {
-                            continue;
-                        }
-                        if (!user.isEmpty() && !matchesUser(m, user))
-                        {
-                            continue;
-                        }
-                        if (!contains.isEmpty() &&
-                            !m.messageText.contains(contains,
-                                                    Qt::CaseInsensitive))
-                        {
-                            continue;
-                        }
-                        if (!regexText.isEmpty() &&
-                            !regex.match(m.messageText).hasMatch())
-                        {
-                            continue;
-                        }
-                        if (highlighted.isBool() &&
-                            m.flags.has(MessageFlag::Highlighted) !=
-                                highlighted.toBool())
-                        {
-                            continue;
-                        }
-                        matched.push_back(*it);
-                    }
-                }
-
-                if (channels.size() > 1)
-                {
-                    std::ranges::stable_sort(
-                        matched, [](const MessagePtr &l, const MessagePtr &r) {
-                            return l->timestamp <
-                                   r->timestamp;
-                        });
-                }
-
-                auto lines = wantsLines(a);
-                auto total = static_cast<qsizetype>(matched.size());
-
-                if (args::boolean(a, "distinct", false))
-                {
-                    // Grouped in order of first appearance
-                    struct Group {
-                        MessagePtr first;
-                        MessagePtr last;
-                        int count = 0;
-                    };
-                    std::vector<Group> groups;
-                    std::map<std::tuple<QString, QString, QString>, size_t>
-                        index;
-                    for (const auto &m : matched)
-                    {
-                        auto key = std::make_tuple(m->channelName,
-                                                   m->loginName.toLower(),
-                                                   m->messageText);
-                        auto [it, inserted] = index.try_emplace(
-                            std::move(key), groups.size());
-                        if (inserted)
-                        {
-                            groups.push_back({.first = m, .last = m});
-                        }
-                        auto &group = groups[it->second];
-                        group.last = m;
-                        ++group.count;
-                    }
-                    auto groupCount = static_cast<qsizetype>(groups.size());
-                    auto first = std::max<qsizetype>(0, groupCount - limit);
-                    QJsonArray out;
-                    for (auto i = first; i < groupCount; ++i)
-                    {
-                        const auto &group = groups[i];
-                        if (lines)
-                        {
-                            auto line = messageToLine(*group.first);
-                            out.append(group.count > 1
-                                           ? u"x%1 "_s.arg(group.count) + line
-                                           : line);
-                            continue;
-                        }
-                        auto o = messageToJson(*group.last);
-                        o.insert("count", group.count);
-                        if (group.count > 1)
-                        {
-                            o.insert("firstTime",
-                                     group.first->timestamp.toLocalTime()
-                                         .toString(Qt::ISODate));
-                        }
-                        out.append(o);
-                    }
-                    done(ToolResult::ok(QJsonObject{
-                        {"scanned", scanned},
-                        {"matched", total},
-                        {"distinct", groupCount},
-                        {"returned", out.size()},
-                        {"truncated", first > 0},
-                        {"messages", out},
-                    }));
-                    return;
-                }
-
-                auto first = std::max<qsizetype>(0, total - limit);
-                QJsonArray out;
-                for (auto i = first; i < total; ++i)
-                {
-                    out.append(formatMessage(*matched[i], lines));
-                }
-                QJsonObject result{
-                    {"scanned", scanned},
-                    {"matched", total},
-                    {"returned", out.size()},
-                    {"truncated", first > 0},
-                    {"messages", out},
+                struct Scan {
+                    std::vector<MessagePtr> matched;
+                    qsizetype scanned = 0;
+                    bool foundBeforeId = false;
                 };
-                if (first < total)
-                {
-                    // For paging back with before_id, which "lines" omits
-                    result.insert("oldestId", matched[first]->id);
-                }
-                done(ToolResult::ok(result));
+                auto scan = std::make_shared<Scan>();
+                auto multipleChannels = channels.size() > 1;
+
+                auto visit = [scan, user, contains, regexText, regex,
+                              highlighted, includeSystem,
+                              beforeId](const MessagePtr &message, Channel *) {
+                    const auto &m = *message;
+                    if (!beforeId.isEmpty() && m.id == beforeId)
+                    {
+                        // Only older messages of this channel are wanted
+                        scan->foundBeforeId = true;
+                        return false;
+                    }
+                    ++scan->scanned;
+                    if (!includeSystem && !isUserMessage(m))
+                    {
+                        return true;
+                    }
+                    if (!user.isEmpty() && !matchesUser(m, user))
+                    {
+                        return true;
+                    }
+                    if (!contains.isEmpty() &&
+                        !m.messageText.contains(contains, Qt::CaseInsensitive))
+                    {
+                        return true;
+                    }
+                    if (!regexText.isEmpty() &&
+                        !regex.match(m.messageText).hasMatch())
+                    {
+                        return true;
+                    }
+                    if (highlighted.isBool() &&
+                        m.flags.has(MessageFlag::Highlighted) !=
+                            highlighted.toBool())
+                    {
+                        return true;
+                    }
+                    scan->matched.push_back(message);
+                    return true;
+                };
+
+                auto finish = [scan, a, limit, done, beforeId,
+                               multipleChannels] {
+                    auto &matched = scan->matched;
+                    auto scanned = scan->scanned;
+                    if (!beforeId.isEmpty() && !multipleChannels &&
+                        !scan->foundBeforeId)
+                    {
+                        // The message is gone from the only channel searched
+                        matched.clear();
+                    }
+
+                    if (multipleChannels)
+                    {
+                        std::ranges::stable_sort(
+                            matched,
+                            [](const MessagePtr &l, const MessagePtr &r) {
+                                return l->timestamp < r->timestamp;
+                            });
+                    }
+
+                    auto lines = wantsLines(a);
+                    auto total = static_cast<qsizetype>(matched.size());
+
+                    if (args::boolean(a, "distinct", false))
+                    {
+                        // Grouped in order of first appearance
+                        struct Group {
+                            MessagePtr first;
+                            MessagePtr last;
+                            int count = 0;
+                        };
+                        std::vector<Group> groups;
+                        std::map<std::tuple<QString, QString, QString>, size_t>
+                            index;
+                        for (const auto &m : matched)
+                        {
+                            auto key = std::make_tuple(m->channelName,
+                                                       m->loginName.toLower(),
+                                                       m->messageText);
+                            auto [it, inserted] = index.try_emplace(
+                                std::move(key), groups.size());
+                            if (inserted)
+                            {
+                                groups.push_back({.first = m, .last = m});
+                            }
+                            auto &group = groups[it->second];
+                            group.last = m;
+                            ++group.count;
+                        }
+                        auto groupCount = static_cast<qsizetype>(groups.size());
+                        auto first = std::max<qsizetype>(0, groupCount - limit);
+                        QJsonArray out;
+                        for (auto i = first; i < groupCount; ++i)
+                        {
+                            const auto &group = groups[i];
+                            if (lines)
+                            {
+                                auto line = messageToLine(*group.first);
+                                out.append(group.count > 1
+                                               ? u"x%1 "_s.arg(group.count) +
+                                                     line
+                                               : line);
+                                continue;
+                            }
+                            auto o = messageToJson(*group.last);
+                            o.insert("count", group.count);
+                            if (group.count > 1)
+                            {
+                                o.insert("firstTime",
+                                         group.first->timestamp.toLocalTime()
+                                             .toString(Qt::ISODate));
+                            }
+                            out.append(o);
+                        }
+                        done(ToolResult::ok(QJsonObject{
+                            {"scanned", scanned},
+                            {"matched", total},
+                            {"distinct", groupCount},
+                            {"returned", out.size()},
+                            {"truncated", first > 0},
+                            {"messages", out},
+                        }));
+                        return;
+                    }
+
+                    auto first = std::max<qsizetype>(0, total - limit);
+                    QJsonArray out;
+                    for (auto i = first; i < total; ++i)
+                    {
+                        out.append(formatMessage(*matched[i], lines));
+                    }
+                    QJsonObject result{
+                        {"scanned", scanned},     {"matched", total},
+                        {"returned", out.size()}, {"truncated", first > 0},
+                        {"messages", out},
+                    };
+                    if (first < total)
+                    {
+                        // For paging back with before_id, which "lines" omits
+                        result.insert("oldestId", matched[first]->id);
+                    }
+                    done(ToolResult::ok(result));
+                };
+
+                forEachMessageSliced(std::move(channels), 0, std::move(visit),
+                                     std::move(finish));
             },
     });
 
@@ -570,262 +668,296 @@ std::vector<Tool> makeChatTools()
                 auto remote = args::boolean(a, "remote", true);
                 auto lines = wantsLines(a);
 
-                QString login = user.toLower();
-                QString userId;
-                QString displayName;
-                std::vector<MessagePtr> messages;
-                QJsonObject perChannel;
-                for (const auto &channel : channelsFor(channelName))
-                {
+                struct ChannelMessages {
+                    QString name;
                     int count = 0;
                     MessagePtr latest;
-                    for (const auto &m : channel->getMessageSnapshot())
-                    {
-                        if (!isUserMessage(*m) || !matchesUser(*m, user))
-                        {
-                            continue;
-                        }
-                        ++count;
-                        latest = m;
-                        messages.push_back(m);
-                    }
-                    if (latest)
-                    {
-                        login = latest->loginName;
-                        if (!latest->userID.isEmpty())
-                        {
-                            userId = latest->userID;
-                        }
-                        displayName = latest->displayName;
-                        QJsonArray badges;
-                        for (const auto &badge : latest->twitchBadges)
-                        {
-                            badges.append(badge.key_);
-                        }
-                        perChannel.insert(
-                            channel->getName(),
-                            QJsonObject{
-                                {"messages", count},
-                                {"badges", badges},
-                                {"lastSeen",
-                                 latest->timestamp.toLocalTime()
-                                     .toString(Qt::ISODate)},
-                            });
-                    }
-                }
-                std::ranges::stable_sort(
-                    messages, [](const MessagePtr &l, const MessagePtr &r) {
-                        return l->timestamp < r->timestamp;
-                    });
-                QJsonArray recent;
-                auto firstRecent = std::max<qsizetype>(
-                    0, static_cast<qsizetype>(messages.size()) - recentLimit);
-                for (auto i = firstRecent;
-                     i < static_cast<qsizetype>(messages.size()); ++i)
-                {
-                    recent.append(formatMessage(*messages[i], lines));
-                }
-
-                auto currentUser = getApp()->getAccounts()->twitch.getCurrent();
-                QJsonObject local{
-                    {"loadedMessages", static_cast<qint64>(messages.size())},
-                    {"channels", perChannel},
-                    {"recentMessages", recent},
-                    {"blocked",
-                     currentUser->blockedUserLogins().contains(login)},
-                    {"highlightBlacklisted",
-                     getSettings()->isBlacklistedUser(login)},
                 };
-                if (auto nickname = getSettings()->matchNickname(login))
-                {
-                    local.insert("nickname", *nickname);
-                }
+                struct Scan {
+                    std::vector<MessagePtr> messages;
+                    std::vector<ChannelMessages> channels;
+                    Channel *current = nullptr;
+                };
+                auto scan = std::make_shared<Scan>();
 
-                struct State {
-                    QJsonObject result;
-                    QJsonObject twitch;
-                    int pending = 0;
-                    bool finished = false;
-                    ToolDone done;
-                    QString login;
-                    QString userId;
-                    QJsonObject local;
-
-                    void finish()
+                auto visit = [scan, user](const MessagePtr &m,
+                                          Channel *channel) {
+                    if (!isUserMessage(*m) || !matchesUser(*m, user))
                     {
-                        if (this->finished)
+                        return true;
+                    }
+                    if (scan->current != channel)
+                    {
+                        scan->current = channel;
+                        scan->channels.push_back({.name = channel->getName()});
+                    }
+                    auto &entry = scan->channels.back();
+                    ++entry.count;
+                    entry.latest = m;
+                    scan->messages.push_back(m);
+                    return true;
+                };
+
+                auto finish = [scan, user, channelName, recentLimit, remote,
+                               lines, done] {
+                    QString login = user.toLower();
+                    QString userId;
+                    QString displayName;
+                    auto &messages = scan->messages;
+                    QJsonObject perChannel;
+                    for (const auto &entry : scan->channels)
+                    {
+                        const auto &count = entry.count;
+                        const auto &latest = entry.latest;
                         {
-                            return;
-                        }
-                        this->finished = true;
-                        if (!this->userId.isEmpty())
-                        {
-                            if (auto data =
-                                    getApp()->getUserData()->getUser(
-                                        this->userId))
+                            login = latest->loginName;
+                            if (!latest->userID.isEmpty())
                             {
-                                if (!data->notes.isEmpty())
+                                userId = latest->userID;
+                            }
+                            displayName = latest->displayName;
+                            QJsonArray badges;
+                            for (const auto &badge : latest->twitchBadges)
+                            {
+                                badges.append(badge.key_);
+                            }
+                            perChannel.insert(
+                                entry.name,
+                                QJsonObject{
+                                    {"messages", count},
+                                    {"badges", badges},
+                                    {"lastSeen",
+                                     latest->timestamp.toLocalTime().toString(
+                                         Qt::ISODate)},
+                                });
+                        }
+                    }
+                    std::ranges::stable_sort(
+                        messages, [](const MessagePtr &l, const MessagePtr &r) {
+                            return l->timestamp < r->timestamp;
+                        });
+                    QJsonArray recent;
+                    auto firstRecent = std::max<qsizetype>(
+                        0,
+                        static_cast<qsizetype>(messages.size()) - recentLimit);
+                    for (auto i = firstRecent;
+                         i < static_cast<qsizetype>(messages.size()); ++i)
+                    {
+                        recent.append(formatMessage(*messages[i], lines));
+                    }
+
+                    auto currentUser =
+                        getApp()->getAccounts()->twitch.getCurrent();
+                    QJsonObject local{
+                        {"loadedMessages",
+                         static_cast<qint64>(messages.size())},
+                        {"channels", perChannel},
+                        {"recentMessages", recent},
+                        {"blocked",
+                         currentUser->blockedUserLogins().contains(login)},
+                        {"highlightBlacklisted",
+                         getSettings()->isBlacklistedUser(login)},
+                    };
+                    if (auto nickname = getSettings()->matchNickname(login))
+                    {
+                        local.insert("nickname", *nickname);
+                    }
+
+                    struct State {
+                        QJsonObject result;
+                        QJsonObject twitch;
+                        int pending = 0;
+                        bool finished = false;
+                        ToolDone done;
+                        QString login;
+                        QString userId;
+                        QJsonObject local;
+
+                        void finish()
+                        {
+                            if (this->finished)
+                            {
+                                return;
+                            }
+                            this->finished = true;
+                            if (!this->userId.isEmpty())
+                            {
+                                if (auto data =
+                                        getApp()->getUserData()->getUser(
+                                            this->userId))
                                 {
-                                    this->local.insert("notes", data->notes);
-                                }
-                                if (data->color)
-                                {
-                                    this->local.insert(
-                                        "customColor",
-                                        data->color->name(QColor::HexRgb));
+                                    if (!data->notes.isEmpty())
+                                    {
+                                        this->local.insert("notes",
+                                                           data->notes);
+                                    }
+                                    if (data->color)
+                                    {
+                                        this->local.insert(
+                                            "customColor",
+                                            data->color->name(QColor::HexRgb));
+                                    }
                                 }
                             }
+                            this->result.insert("login", this->login);
+                            if (!this->userId.isEmpty())
+                            {
+                                this->result.insert("userId", this->userId);
+                            }
+                            this->result.insert("local", this->local);
+                            if (!this->twitch.isEmpty())
+                            {
+                                this->result.insert("twitch", this->twitch);
+                            }
+                            this->done(ToolResult::ok(this->result));
                         }
-                        this->result.insert("login", this->login);
-                        if (!this->userId.isEmpty())
+
+                        void complete()
                         {
-                            this->result.insert("userId", this->userId);
+                            if (--this->pending <= 0)
+                            {
+                                this->finish();
+                            }
                         }
-                        this->result.insert("local", this->local);
-                        if (!this->twitch.isEmpty())
-                        {
-                            this->result.insert("twitch", this->twitch);
-                        }
-                        this->done(ToolResult::ok(this->result));
+                    };
+                    auto state = std::make_shared<State>();
+                    state->done = done;
+                    state->login = login;
+                    state->userId = userId;
+                    state->local = local;
+                    if (!displayName.isEmpty())
+                    {
+                        state->result.insert("displayName", displayName);
                     }
 
-                    void complete()
+                    if (!remote)
                     {
-                        if (--this->pending <= 0)
-                        {
-                            this->finish();
-                        }
-                    }
-                };
-                auto state = std::make_shared<State>();
-                state->done = done;
-                state->login = login;
-                state->userId = userId;
-                state->local = local;
-                if (!displayName.isEmpty())
-                {
-                    state->result.insert("displayName", displayName);
-                }
-
-                if (!remote)
-                {
-                    state->finish();
-                    return;
-                }
-
-                QTimer::singleShot(USER_LOOKUP_TIMEOUT_MS, [state] {
-                    if (!state->finished)
-                    {
-                        state->twitch.insert("timedOut", true);
                         state->finish();
+                        return;
                     }
-                });
 
-                auto twitchChannel = std::dynamic_pointer_cast<TwitchChannel>(
-                    channelName.isEmpty() ? nullptr : findChannel(channelName));
-
-                state->pending = 1;
-                getHelix()->getUserByName(
-                    login,
-                    [state, twitchChannel](const HelixUser &helixUser) {
-                        state->userId = helixUser.id;
-                        state->login = helixUser.login;
-                        state->twitch.insert("displayName",
-                                             helixUser.displayName);
-                        state->twitch.insert("createdAt", helixUser.createdAt);
-                        state->twitch.insert("description",
-                                             helixUser.description);
-
-                        // The lookups that need the user id
-                        state->pending += 2;
-                        getHelix()->getChannelFollowers(
-                            helixUser.id, {},
-                            [state](const auto &response) {
-                                state->twitch.insert("followers",
-                                                     response.total);
-                                state->complete();
-                            },
-                            [state](const auto &) {
-                                state->complete();
-                            });
-                        getHelix()->getStreamById(
-                            helixUser.id,
-                            [state](bool live, const HelixStream &stream) {
-                                state->twitch.insert("live", live);
-                                if (live)
-                                {
-                                    state->twitch.insert("streamTitle",
-                                                         stream.title);
-                                    state->twitch.insert("streamGame",
-                                                         stream.gameName);
-                                }
-                            },
-                            [] {},
-                            [state] {
-                                state->complete();
-                            });
-
-                        if (twitchChannel && (twitchChannel->isMod() ||
-                                              twitchChannel->isBroadcaster()))
+                    QTimer::singleShot(USER_LOOKUP_TIMEOUT_MS, [state] {
+                        if (!state->finished)
                         {
-                            state->pending += 1;
+                            state->twitch.insert("timedOut", true);
+                            state->finish();
+                        }
+                    });
+
+                    auto twitchChannel =
+                        std::dynamic_pointer_cast<TwitchChannel>(
+                            channelName.isEmpty() ? nullptr
+                                                  : findChannel(channelName));
+
+                    state->pending = 1;
+                    getHelix()->getUserByName(
+                        login,
+                        [state, twitchChannel](const HelixUser &helixUser) {
+                            state->userId = helixUser.id;
+                            state->login = helixUser.login;
+                            state->twitch.insert("displayName",
+                                                 helixUser.displayName);
+                            state->twitch.insert("createdAt",
+                                                 helixUser.createdAt);
+                            state->twitch.insert("description",
+                                                 helixUser.description);
+
+                            // The lookups that need the user id
+                            state->pending += 2;
                             getHelix()->getChannelFollowers(
-                                twitchChannel->roomId(), helixUser.id,
+                                helixUser.id, {},
                                 [state](const auto &response) {
-                                    if (response.specifiedFollower)
-                                    {
-                                        state->twitch.insert(
-                                            "followingChannelSince",
-                                            response.specifiedFollower
-                                                ->followedAt.toLocalTime()
-                                                .toString(Qt::ISODate));
-                                    }
-                                    else
-                                    {
-                                        state->twitch.insert(
-                                            "followingChannel", false);
-                                    }
+                                    state->twitch.insert("followers",
+                                                         response.total);
                                     state->complete();
                                 },
                                 [state](const auto &) {
                                     state->complete();
                                 });
-                        }
-                        state->complete();
-                    },
-                    [state] {
-                        state->twitch.insert("error",
-                                             "Could not find the user on "
-                                             "Twitch");
-                        state->complete();
-                    });
+                            getHelix()->getStreamById(
+                                helixUser.id,
+                                [state](bool live, const HelixStream &stream) {
+                                    state->twitch.insert("live", live);
+                                    if (live)
+                                    {
+                                        state->twitch.insert("streamTitle",
+                                                             stream.title);
+                                        state->twitch.insert("streamGame",
+                                                             stream.gameName);
+                                    }
+                                },
+                                [] {},
+                                [state] {
+                                    state->complete();
+                                });
 
-                if (twitchChannel)
-                {
-                    state->pending += 1;
-                    getIvr()->getSubage(
-                        login, twitchChannel->getName(),
-                        [state](const IvrSubage &sub) {
-                            if (sub.isSubHidden)
+                            if (twitchChannel &&
+                                (twitchChannel->isMod() ||
+                                 twitchChannel->isBroadcaster()))
                             {
-                                state->twitch.insert("subscription", "hidden");
-                            }
-                            else
-                            {
-                                state->twitch.insert(
-                                    "subscription",
-                                    QJsonObject{
-                                        {"subscribed", sub.isSubbed},
-                                        {"tier", sub.subTier},
-                                        {"totalMonths", sub.totalSubMonths},
+                                state->pending += 1;
+                                getHelix()->getChannelFollowers(
+                                    twitchChannel->roomId(), helixUser.id,
+                                    [state](const auto &response) {
+                                        if (response.specifiedFollower)
+                                        {
+                                            state->twitch.insert(
+                                                "followingChannelSince",
+                                                response.specifiedFollower
+                                                    ->followedAt.toLocalTime()
+                                                    .toString(Qt::ISODate));
+                                        }
+                                        else
+                                        {
+                                            state->twitch.insert(
+                                                "followingChannel", false);
+                                        }
+                                        state->complete();
+                                    },
+                                    [state](const auto &) {
+                                        state->complete();
                                     });
                             }
                             state->complete();
                         },
                         [state] {
+                            state->twitch.insert("error",
+                                                 "Could not find the user on "
+                                                 "Twitch");
                             state->complete();
                         });
-                }
+
+                    if (twitchChannel)
+                    {
+                        state->pending += 1;
+                        getIvr()->getSubage(
+                            login, twitchChannel->getName(),
+                            [state](const IvrSubage &sub) {
+                                if (sub.isSubHidden)
+                                {
+                                    state->twitch.insert("subscription",
+                                                         "hidden");
+                                }
+                                else
+                                {
+                                    state->twitch.insert(
+                                        "subscription",
+                                        QJsonObject{
+                                            {"subscribed", sub.isSubbed},
+                                            {"tier", sub.subTier},
+                                            {"totalMonths", sub.totalSubMonths},
+                                        });
+                                }
+                                state->complete();
+                            },
+                            [state] {
+                                state->complete();
+                            });
+                    }
+                };
+
+                forEachMessageSliced(channelsFor(channelName), 0,
+                                     std::move(visit), std::move(finish));
             },
     });
 

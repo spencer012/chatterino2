@@ -6,7 +6,10 @@
 
 #include "controllers/accounts/AccountController.hpp"
 #include "controllers/commands/CommandController.hpp"
+#include "common/Channel.hpp"
 #include "controllers/highlights/HighlightController.hpp"
+#include "controllers/mcp/McpChat.hpp"
+#include "messages/Message.hpp"
 #include "mocks/BaseApplication.hpp"
 #include "mocks/UserData.hpp"
 #include "singletons/Settings.hpp"
@@ -19,6 +22,7 @@
 #include <QJsonObject>
 #include <QRandomGenerator>
 #include <QTcpSocket>
+#include <QThread>
 #include <QTimer>
 
 using namespace chatterino;
@@ -547,4 +551,80 @@ TEST_F(McpServerTest, IgnoresHaveIdsAndCanBeRemovedById)
     ASSERT_EQ(left.size(), 1);
     EXPECT_EQ(left[0].getPattern(), "first");
     waitForSave();
+}
+
+TEST_F(McpServerTest, SlicedScanCoversBigHistories)
+{
+    constexpr int COUNT = 300000;
+    auto channel =
+        std::make_shared<Channel>("big", Channel::Type::None, COUNT);
+    std::vector<MessagePtr> messages;
+    messages.reserve(COUNT);
+    for (int i = 0; i < COUNT; ++i)
+    {
+        auto message = std::make_shared<Message>();
+        message->id = QString::number(i);
+        message->freeze();
+        messages.push_back(std::move(message));
+    }
+    channel->resetMessages(std::move(messages));
+    auto other = std::make_shared<Channel>("small", Channel::Type::None, 10);
+
+    // Every message, oldest first; "small" is empty
+    int visited = 0;
+    bool inOrder = true;
+    bool finished = false;
+    bool returnedEarly = false;
+    mcp::forEachMessageSliced(
+        {channel, other}, 0,
+        [&](const MessagePtr &m, Channel *c) {
+            inOrder = inOrder && c == channel.get() &&
+                      m->id == QString::number(visited);
+            if (++visited % 10000 == 0)
+            {
+                // Makes the scan take longer than one slice on any machine
+                QThread::msleep(2);
+            }
+            return true;
+        },
+        [&] {
+            finished = true;
+        });
+    // A scan this big doesn't finish in one slice
+    returnedEarly = !finished;
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    timeout.start(30000);
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+        if (finished)
+        {
+            loop.quit();
+        }
+    });
+    poll.start(5);
+    loop.exec();
+    ASSERT_TRUE(finished);
+    EXPECT_EQ(visited, COUNT);
+    EXPECT_TRUE(inOrder);
+    EXPECT_TRUE(returnedEarly);
+
+    // "newest" and stopping a channel early; small scans finish right away
+    std::vector<QString> ids;
+    finished = false;
+    mcp::forEachMessageSliced(
+        {channel}, 5,
+        [&](const MessagePtr &m, Channel *) {
+            ids.push_back(m->id);
+            return ids.size() < 3;
+        },
+        [&] {
+            finished = true;
+        });
+    EXPECT_TRUE(finished);
+    EXPECT_EQ(ids, (std::vector<QString>{QString::number(COUNT - 5),
+                                         QString::number(COUNT - 4),
+                                         QString::number(COUNT - 3)}));
 }
