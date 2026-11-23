@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -30,6 +31,17 @@ std::vector<ChannelPtr> channelsFor(const QString &name);
 
 /// Whether this is a chat message sent by a user (not a system message)
 bool isUserMessage(const Message &message);
+
+/// Calls `visit` for the loaded messages of each channel, oldest first, a
+/// slice at a time between event loop turns, so scanning histories of
+/// hundreds of thousands of messages doesn't freeze the UI. `newest` > 0
+/// limits each channel to its newest that many messages. `visit` returns
+/// false to skip the rest of that channel. `finish` runs once at the end;
+/// a scan that fits in one slice finishes before this returns.
+void forEachMessageSliced(
+    std::vector<ChannelPtr> channels, size_t newest,
+    std::function<bool(const MessagePtr &, Channel *)> visit,
+    std::function<void()> finish);
 
 QJsonObject messageToJson(const Message &message);
 
