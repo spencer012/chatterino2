@@ -55,6 +55,13 @@ benchmarks instead. Use a GitHub noreply author address for new commits.
   posted events: no repaints and no input until a window was dragged. Upstream
   #7409 made the same fix, so the fork now uses upstream's `Button` code. Don't
   reintroduce an always-running timer.
+- `ChannelView` and `Split` set `Qt::WA_OpaquePaintEvent` when their background
+  color is fully opaque (`ChannelView::applyMessageColors`,
+  `Split::themeChangedEvent`). Both fill their whole rect first. Without the
+  flag, every view update (50 per second per view with animated emotes) also
+  repainted the window background, every `SplitContainer` split border
+  (`strokePath`) and the split background underneath. Overlay views stay
+  non-opaque because their background is translucent.
 - Search popup and usercard stay responsive with ~500k-message histories.
   `SearchPopup` filters and builds layouts on `QtConcurrent` (cancel flag plus
   generation check, `util/ParallelFilter.hpp` splits the range across the pool)
@@ -110,6 +117,7 @@ This is a fork of an existing open source project with some custom functionality
      - Only ordinary user chat is scored. Channel-point redeems, highlighted redeems, announcements, watch streaks, notifications, and other non-chat events are ignored so redeem floods cannot dilute or starve a winner.
      - Initial winner can be immediate; later winner changes require confirmation window plus blank buffer before swap.
      - Prediction loop runs only for visible split tabs and analyzes a capped recent **user-message** count (`crowdCopyMaxMessagesToAnalyze`, default 100), over-fetching the snapshot so ignored events do not consume the cap.
+     - The scan walks newest to oldest and stops at the first message older than the time window plus `CrowdCopyEngine::ORDER_SLACK_SECONDS` (5 s). It used to skip old messages and keep going, so every tick (every 50 ms) aged the whole 1,000-message snapshot. Each age check converts a local-time `QDateTime` (`tzset` and `GetTimeZoneInformation` on Windows), which took ~20% of the GUI thread. `tests/src/CrowdCopyEngine.cpp` covers the window and the out-of-order slack.
      - While chat control is enabled, input is read-only and is cleared on disable.
      - `Ctrl+R` and chat control are mutually exclusive; reverse search activation is swallowed while chat control is on.
      - Reverse search now toggles closed on repeated `Ctrl+R`, with explicit handling to avoid shortcut routing issues.
