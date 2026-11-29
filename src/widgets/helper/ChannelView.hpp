@@ -487,6 +487,9 @@ private:
     MessageLayout *highlightedMessage_ = nullptr;
     QVariantAnimation highlightAnimation_;
     void setupHighlightAnimationColors();
+    /// Applies the theme's message colors and marks the view opaque when its
+    /// background has no transparency.
+    void applyMessageColors();
 
     struct {
         QCursor neutral;

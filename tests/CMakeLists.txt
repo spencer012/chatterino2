@@ -51,6 +51,7 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/MessageLayout.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/MessageContentPool.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/MessageSimilarity.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/CrowdCopyEngine.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/QMagicEnum.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/ModerationAction.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/Scrollbar.cpp

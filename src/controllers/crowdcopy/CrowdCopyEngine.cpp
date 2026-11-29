@@ -108,6 +108,14 @@ CrowdCopyResult CrowdCopyEngine::evaluate(const std::vector<MessagePtr> &message
     std::vector<WeightedMessage> weightedMessages;
     weightedMessages.reserve(messages.size());
 
+    // Messages are in arrival order, so once we are clearly past the time
+    // window every older message is outside it too. Stopping there matters:
+    // this runs every few dozen milliseconds on the GUI thread, and each age
+    // check converts a local-time QDateTime, which is slow on Windows. The
+    // slack tolerates server timestamps that arrive slightly out of order.
+    const auto stopAgeSeconds =
+        static_cast<double>(maxAgeSeconds) + ORDER_SLACK_SECONDS;
+
     // Deduplicate by user by scanning from newest to oldest and only taking a user's latest message.
     std::unordered_set<QString> seenUsers;
     for (auto it = messages.rbegin(); it != messages.rend(); ++it)
@@ -119,6 +127,10 @@ CrowdCopyResult CrowdCopyEngine::evaluate(const std::vector<MessagePtr> &message
         }
 
         const auto ageSeconds = messageAgeSeconds(message, now);
+        if (std::isfinite(ageSeconds) && ageSeconds > stopAgeSeconds)
+        {
+            break;
+        }
         if (ageSeconds < 0.0 || ageSeconds > static_cast<double>(maxAgeSeconds))
         {
             continue;

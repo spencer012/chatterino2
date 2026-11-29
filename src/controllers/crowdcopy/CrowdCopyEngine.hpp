@@ -21,6 +21,10 @@ struct CrowdCopyResult {
 class CrowdCopyEngine
 {
 public:
+    /// How far past the time window evaluate() keeps scanning older messages
+    /// before it assumes the rest are older still.
+    static constexpr double ORDER_SLACK_SECONDS = 5.0;
+
     static CrowdCopyResult evaluate(const std::vector<MessagePtr> &messages,
                                     const QDateTime &now);
     static QString normalizeText(const QString &text);

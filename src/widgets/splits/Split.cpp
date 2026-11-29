@@ -1051,6 +1051,17 @@ void Split::paintEvent(QPaintEvent *)
     }
 }
 
+void Split::themeChangedEvent()
+{
+    BaseWidget::themeChangedEvent();
+
+    // paintEvent() fills the whole split, so with an opaque background Qt can
+    // skip repainting the window and split borders underneath whenever
+    // something inside the split (header, input, banners) updates.
+    this->setAttribute(Qt::WA_OpaquePaintEvent,
+                       this->theme->splits.background.alpha() == 255);
+}
+
 bool Split::replayChatEnabled() const
 {
     return this->replayEnabled_;

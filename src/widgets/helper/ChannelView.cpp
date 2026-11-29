@@ -397,8 +397,7 @@ ChannelView::ChannelView(InternalCtor /*tag*/, QWidget *parent, Split *split,
                          this->queueUpdate();
                      });
 
-    this->messageColors_.applyTheme(getTheme(), this->isOverlay_,
-                                    getSettings()->overlayBackgroundOpacity);
+    this->applyMessageColors();
     this->messagePreferences_.connectSettings(getSettings(),
                                               this->signalHolder_);
 }
@@ -687,9 +686,21 @@ void ChannelView::themeChangedEvent()
     BaseWidget::themeChangedEvent();
 
     this->setupHighlightAnimationColors();
+    this->applyMessageColors();
+    this->invalidateBuffers();
+}
+
+void ChannelView::applyMessageColors()
+{
     this->messageColors_.applyTheme(getTheme(), this->isOverlay_,
                                     getSettings()->overlayBackgroundOpacity);
-    this->invalidateBuffers();
+
+    // paintEvent() fills the whole view with channelBackground. When that
+    // color is opaque, Qt doesn't need to repaint the widgets underneath
+    // (window background, split borders, split background) every time this
+    // view updates, e.g. each animated emote frame.
+    this->setAttribute(Qt::WA_OpaquePaintEvent,
+                       this->messageColors_.channelBackground.alpha() == 255);
 }
 
 void ChannelView::updateColorTheme()
