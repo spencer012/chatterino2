@@ -482,6 +482,9 @@ private:
     QPointF lastMiddlePressPosition_;
     QPointF currentMousePosition_;
     QTimer scrollTimer_;
+    /// The cursor in cursors_ that the middle-click scroll last showed.
+    const QCursor *scrollCursor_ = nullptr;
+    void setScrollCursor(const QCursor &cursor);
 
     // We're only interested in the pointer, not the contents
     MessageLayout *highlightedMessage_ = nullptr;

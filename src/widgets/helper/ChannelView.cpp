@@ -3782,6 +3782,7 @@ void ChannelView::enableScrolling(const QPointF &scrollStart)
     if (!QGuiApplication::overrideCursor())
     {
         QGuiApplication::setOverrideCursor(this->cursors_.neutral);
+        this->scrollCursor_ = &this->cursors_.neutral;
     }
 }
 
@@ -3789,7 +3790,22 @@ void ChannelView::disableScrolling()
 {
     this->isScrolling_ = false;
     this->scrollTimer_.stop();
+    this->scrollCursor_ = nullptr;
     QGuiApplication::restoreOverrideCursor();
+}
+
+void ChannelView::setScrollCursor(const QCursor &cursor)
+{
+    // Only touch the override cursor when the direction changes. On Windows,
+    // Qt sets it once per screen, each scaled for that screen, so with
+    // monitors at different scales every call makes the cursor flicker
+    // between sizes. Calling it on every 20 ms tick flickered constantly.
+    if (this->scrollCursor_ == &cursor)
+    {
+        return;
+    }
+    this->scrollCursor_ = &cursor;
+    QGuiApplication::changeOverrideCursor(cursor);
 }
 
 void ChannelView::scrollUpdateRequested()
@@ -3805,19 +3821,19 @@ void ChannelView::scrollUpdateRequested()
          * If within an area close to the initial position, don't do any
          * scrolling at all.
          */
-        QGuiApplication::changeOverrideCursor(this->cursors_.neutral);
+        this->setScrollCursor(this->cursors_.neutral);
         return;
     }
 
     qreal offset;
     if (delta > 0)
     {
-        QGuiApplication::changeOverrideCursor(this->cursors_.down);
+        this->setScrollCursor(this->cursors_.down);
         offset = delta - cursorHeight;
     }
     else
     {
-        QGuiApplication::changeOverrideCursor(this->cursors_.up);
+        this->setScrollCursor(this->cursors_.up);
         offset = delta + cursorHeight;
     }
 
