@@ -523,6 +523,9 @@ private:
     QPointF lastMiddlePressPosition_;
     QPointF currentMousePosition_;
     QTimer scrollTimer_;
+    /// The cursor in cursors_ that the middle-click scroll last showed.
+    const QCursor *scrollCursor_ = nullptr;
+    void setScrollCursor(const QCursor &cursor);
 
     MessagePtr replyNavigationTarget_;
     bool returnToLatestMessagesAfterReplyNavigation_ = false;
