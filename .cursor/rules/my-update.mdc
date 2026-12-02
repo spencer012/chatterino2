@@ -380,3 +380,8 @@ This is a fork of an existing open source project with some custom functionality
    - **Files Modified**:
      - `src/controllers/highlights/Model.hpp/.cpp` - `Column::Mentions` (Name moved to 3), filled from `shouldShowInMentions()`.
      - `src/widgets/settingspages/HighlightingWidget.cpp` - Fixed width for the column so it doesn't collapse when no row has the `@`.
+
+18. **Middle-click scroll cursor flicker fix**
+   - **Fix**: Holding middle click to scroll made the cursor flicker between two sizes on every 20 ms scroll tick. On Windows, `QGuiApplication::changeOverrideCursor` calls `SetCursor` once per screen, each scaled for that screen, so with monitors at different scales (175% and 100% here) every call flashed both sizes. Upstream called it on every tick.
+   - **Files Modified**:
+     - `src/widgets/helper/ChannelView.hpp/.cpp` - `setScrollCursor` remembers the cursor last shown (`scrollCursor_`) and only changes the override cursor when the scroll direction changes. `enableScrolling`/`disableScrolling` set and clear it.
