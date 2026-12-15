@@ -907,6 +907,8 @@ c2.MessageFlag = {
     Announcement = 0,
     UncategorizedNotification = 0,
     AsciiArt = 0,
+    DoNotShowInMentions = 0,
+    DisableHighlightColor = 0,
 }
 
 -- End src/messages/MessageFlag.hpp
