@@ -471,6 +471,14 @@ set(SOURCE_FILES
         providers/bttv/liveupdates/BttvLiveUpdateSubscription.cpp
         providers/bttv/liveupdates/BttvLiveUpdateSubscription.hpp
 
+        providers/chatarchive/ChatArchive.cpp
+        providers/chatarchive/ChatArchive.hpp
+        providers/chatarchive/ChatArchiveImpl.cpp
+        providers/chatarchive/ChatArchiveImpl.hpp
+        providers/chatarchive/ChatArchiveTypes.hpp
+        providers/chatarchive/EarlierLoader.cpp
+        providers/chatarchive/EarlierLoader.hpp
+
         providers/chatterino/ChatterinoBadges.cpp
         providers/chatterino/ChatterinoBadges.hpp
 
@@ -874,6 +882,8 @@ set(SOURCE_FILES
         widgets/helper/ComboBoxItemDelegate.hpp
         widgets/helper/DebugPopup.cpp
         widgets/helper/DebugPopup.hpp
+        widgets/helper/EarlierMessagesBar.cpp
+        widgets/helper/EarlierMessagesBar.hpp
         widgets/helper/EditableModelView.cpp
         widgets/helper/EditableModelView.hpp
         widgets/helper/FontSettingWidget.cpp

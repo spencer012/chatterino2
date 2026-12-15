@@ -123,6 +123,10 @@ public:
     void queueUpdate(const QRect &area);
     Scrollbar &getScrollBar();
 
+    /// Whether the oldest message is at (or close to) the top of the view.
+    /// Also true if all messages fit into the view.
+    bool isAtTop() const;
+
     QString getSelectedText();
     bool hasSelection();
     void clearSelection();
@@ -286,6 +290,10 @@ public:
 
     pajlada::Signals::Signal<QMouseEvent *> mouseDown;
     pajlada::Signals::NoArgSignal selectionChanged;
+    /// Invoked when isAtTop() changed
+    pajlada::Signals::Signal<bool> atTopChanged;
+    /// Invoked when the user scrolls up although the view is at its top
+    pajlada::Signals::NoArgSignal scrolledUpAtTop;
     pajlada::Signals::Signal<HighlightState> tabHighlightRequested;
     pajlada::Signals::NoArgSignal liveStatusChanged;
     /// Fires when the underlying Twitch channel is joined or loses its join
@@ -352,6 +360,7 @@ private:
     void performLayout(bool causedByScrollbar = false,
                        bool disableAnimation = false);
     void updateGoToBottomVisibility();
+    void updateAtTop(const MessageLayoutSnapshot &messages);
     void layoutVisibleMessages(const MessageLayoutSnapshot &messages);
     void updateScrollbar(const MessageLayoutSnapshot &messages,
                          bool causedByScrollbar, bool disableAnimation);
@@ -488,6 +497,7 @@ private:
 
     Scrollbar *scrollBar_;
     LabelButton *goToBottom_{};
+    bool atTop_ = true;
     bool showScrollBar_ = false;
 
     FilterSetPtr channelFilters_;

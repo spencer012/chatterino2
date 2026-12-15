@@ -15,6 +15,8 @@
 #include "controllers/userdata/UserDataController.hpp"
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
+#include "providers/chatarchive/ChatArchive.hpp"
+#include "providers/chatarchive/EarlierLoader.hpp"
 #include "providers/IvrApi.hpp"
 #include "providers/pronouns/Pronouns.hpp"
 #include "providers/twitch/api/Helix.hpp"
@@ -37,6 +39,7 @@
 #include "widgets/buttons/PixmapButton.hpp"
 #include "widgets/dialogs/EditUserNotesDialog.hpp"
 #include "widgets/helper/ChannelView.hpp"
+#include "widgets/helper/EarlierMessagesBar.hpp"
 #include "widgets/helper/InvisibleSizeGrip.hpp"
 #include "widgets/helper/Line.hpp"
 #include "widgets/helper/LiveIndicator.hpp"
@@ -57,6 +60,7 @@
 #include <QNetworkReply>
 #include <QPointer>
 #include <QStringBuilder>
+#include <QTimer>
 
 namespace {
 constexpr QStringView TEXT_FOLLOWERS = u"Followers: %1";
@@ -153,6 +157,23 @@ ChannelPtr filterMessages(const QString &userName, ChannelPtr channel)
 };
 
 const auto borderColor = QColor(255, 255, 255, 80);
+
+QString archiveDate(const QDateTime &time)
+{
+    return time.toLocalTime().date().toString(Qt::ISODate);
+}
+
+QString archiveDateTime(const QDateTime &time)
+{
+    return time.toLocalTime().toString("yyyy-MM-dd HH:mm");
+}
+
+/// "1 timeout", "3 timeouts"
+QString archiveCount(qint64 count, const QString &singular)
+{
+    return localizeNumbers(count) % u' ' % singular %
+           (count == 1 ? QString() : QString("s"));
+}
 
 int calculateTimeoutDuration(TimeoutButton timeout)
 {
@@ -441,6 +462,11 @@ UserInfoPopup::UserInfoPopup(bool closeAutomatically, Split *split)
                 .assign(&this->ui_.createdDateLabel);
             vbox.emplace<Label>("").assign(&this->ui_.followageLabel);
             vbox.emplace<Label>("").assign(&this->ui_.subageLabel);
+            // Filled in by the chat archive
+            vbox.emplace<Label>("").assign(&this->ui_.archiveMessagesLabel);
+            vbox.emplace<Label>("").assign(&this->ui_.archiveModerationLabel);
+            this->ui_.archiveMessagesLabel->hide();
+            this->ui_.archiveModerationLabel->hide();
         }
     }
 
@@ -648,7 +674,11 @@ UserInfoPopup::UserInfoPopup(bool closeAutomatically, Split *split)
         this->ui_.latestMessages->setSizePolicy(QSizePolicy::Expanding,
                                                 QSizePolicy::Expanding);
 
+        this->ui_.archiveBar =
+            new EarlierMessagesBar(this->ui_.latestMessages, this);
+
         logs->addWidget(this->ui_.noMessagesLabel);
+        logs->addWidget(this->ui_.archiveBar);
         logs->addWidget(this->ui_.latestMessages);
         logs->setAlignment(this->ui_.noMessagesLabel, Qt::AlignHCenter);
     }
@@ -937,13 +967,15 @@ void UserInfoPopup::updateLatestMessages()
     this->refreshConnection_ =
         std::make_unique<pajlada::Signals::ScopedConnection>(
             this->underlyingChannel_->messageAppended.connect(
-                [this, hasMessages](auto message, auto) {
+                [this](auto message, auto) {
                     if (!checkMessageUserName(this->userName_, message))
                     {
                         return;
                     }
 
-                    if (hasMessages)
+                    // Not the state from when this was connected: the chat
+                    // archive may have filled the view since
+                    if (this->ui_.latestMessages->channel()->hasMessages())
                     {
                         // display message in ChannelView
                         this->ui_.latestMessages->channel()->addMessage(
@@ -969,6 +1001,324 @@ void UserInfoPopup::updateLatestMessages()
                     this->ui_.latestMessages->channel()->replaceMessage(
                         message, replacement);
                 }));
+
+    this->updateArchiveHistory();
+    this->updateArchiveStats();
+}
+
+void UserInfoPopup::updateArchiveHistory()
+{
+    this->archiveConnections_.clear();
+    this->archiveLoader_.reset();
+    this->ui_.archiveBar->setSource({});
+
+    auto source =
+        std::dynamic_pointer_cast<TwitchChannel>(this->underlyingChannel_);
+    if (!source || this->userName_.isEmpty() ||
+        !getSettings()->chatArchiveUsercardHistory ||
+        !chatarchive::isEnabled())
+    {
+        return;
+    }
+
+    const auto coverage = chatarchive::coverage(source->getName());
+    if (coverage == chatarchive::Coverage::Unknown)
+    {
+        // The list of archived channels is still loading. Not called right
+        // from the signal, because this replaces the connection to it.
+        this->archiveConnections_.managedConnect(
+            chatarchive::channelsChanged(), [this] {
+                QTimer::singleShot(0, this, [this] {
+                    this->updateArchiveHistory();
+                    this->updateArchiveStats();
+                });
+            });
+        return;
+    }
+    if (coverage != chatarchive::Coverage::Archived)
+    {
+        return;
+    }
+
+    // The view's own channel receives the messages. It is limited to the
+    // usercard scrollback limit, so the loader never goes past that.
+    auto loader = std::make_shared<chatarchive::EarlierLoader>(
+        source, this->ui_.latestMessages->channel());
+    loader->setUser(this->userId_, this->userName_);
+    this->archiveLoader_ = loader;
+
+    this->archiveConnections_.managedConnect(loader->stateChanged, [this] {
+        if (this->ui_.latestMessages->isHidden() &&
+            this->ui_.latestMessages->channel()->hasMessages())
+        {
+            this->ui_.latestMessages->setVisible(true);
+            this->ui_.noMessagesLabel->setVisible(false);
+        }
+        this->ui_.archiveBar->refresh();
+    });
+
+    std::weak_ptr<chatarchive::EarlierLoader> weakLoader = loader;
+    std::weak_ptr<TwitchChannel> weakSource = source;
+    this->ui_.archiveBar->setSource({
+        .state =
+            [weakLoader] {
+                auto loader = weakLoader.lock();
+                return loader ? loader->state() : chatarchive::EarlierState{};
+            },
+        .load =
+            [weakLoader](const chatarchive::EarlierAmount &amount) {
+                if (auto loader = weakLoader.lock())
+                {
+                    loader->load(amount);
+                }
+            },
+        .cancel =
+            [weakLoader] {
+                if (auto loader = weakLoader.lock())
+                {
+                    loader->cancel();
+                }
+            },
+        .streamStart =
+            [weakSource] {
+                auto source = weakSource.lock();
+                return source ? source->streamStartedAt() : QDateTime();
+            },
+    });
+
+    loader->load(chatarchive::EarlierAmount::standard());
+}
+
+void UserInfoPopup::updateArchiveStats()
+{
+    auto *source =
+        dynamic_cast<TwitchChannel *>(this->underlyingChannel_.get());
+    if (source == nullptr || this->userName_.isEmpty() ||
+        !getSettings()->chatArchiveUsercardStats ||
+        !chatarchive::isEnabled() ||
+        chatarchive::coverage(source->getName()) !=
+            chatarchive::Coverage::Archived)
+    {
+        return;
+    }
+
+    // Asked again once the user's id is known: it also finds what they wrote
+    // under earlier names
+    const QString key =
+        source->getName() % u'/' % this->userId_ % u'/' % this->userName_;
+    if (key == this->archiveStatsKey_)
+    {
+        return;
+    }
+    this->archiveStatsKey_ = key;
+
+    std::weak_ptr<bool> hack = this->lifetimeHack_;
+    chatarchive::fetchUserStats(
+        source->getName(), this->userId_, this->userName_,
+        [this, hack, key](const chatarchive::UserChannelStats &stats) {
+            if (!hack.lock() || key != this->archiveStatsKey_)
+            {
+                return;
+            }
+            this->showArchiveStats(stats);
+        },
+        [this, hack, key](const chatarchive::Error &error) {
+            if (!hack.lock() || key != this->archiveStatsKey_)
+            {
+                return;
+            }
+            if (error.kind == chatarchive::ErrorKind::NotFound)
+            {
+                // The archive has never seen this user here
+                this->showArchiveStats({});
+                return;
+            }
+            qCDebug(chatterinoWidget)
+                << "Chat archive: loading user statistics failed:"
+                << error.message;
+        });
+}
+
+void UserInfoPopup::showArchiveStats(const chatarchive::UserChannelStats &stats)
+{
+    const auto channelName = this->underlyingChannel_->getName();
+    const auto lowerBound = stats.complete ? QString() : QString("+");
+
+    // The count is missing when the archive ran out of time counting
+    QString summary =
+        u"Archived messages: " %
+        (stats.messages ? localizeNumbers(*stats.messages) % lowerBound
+                        : QString("not counted"));
+    if (stats.firstMessageAt.isValid())
+    {
+        summary += u" since " % archiveDate(stats.firstMessageAt);
+    }
+
+    QStringList moderation;
+    if (stats.timeouts.value_or(0) > 0)
+    {
+        moderation.append(archiveCount(*stats.timeouts, "timeout"));
+    }
+    if (stats.bans.value_or(0) > 0)
+    {
+        moderation.append(archiveCount(*stats.bans, "ban"));
+    }
+    if (stats.deletedMessages.value_or(0) > 0)
+    {
+        moderation.append(
+            archiveCount(*stats.deletedMessages, "deleted message"));
+    }
+
+    QStringList details;
+    details.append(u"In #" % channelName % u", from your chat archive");
+    if (stats.messages)
+    {
+        QString line =
+            u"Messages: " % localizeNumbers(*stats.messages) % lowerBound;
+        if (stats.importedMessages.value_or(0) > 0)
+        {
+            line += u" (" % localizeNumbers(*stats.importedMessages) %
+                    u" from imported logs)";
+        }
+        details.append(line);
+    }
+    if (stats.messages24h || stats.messages7d || stats.messages30d)
+    {
+        details.append(u"Last 24 hours / 7 days / 30 days: " %
+                       localizeNumbers(stats.messages24h.value_or(0)) % u" / " %
+                       localizeNumbers(stats.messages7d.value_or(0)) % u" / " %
+                       localizeNumbers(stats.messages30d.value_or(0)));
+    }
+    if (stats.activeDays)
+    {
+        details.append(u"Chatted on " %
+                       archiveCount(*stats.activeDays, "day"));
+    }
+    if (stats.firstMessageAt.isValid())
+    {
+        details.append(u"First message: " %
+                       archiveDateTime(stats.firstMessageAt));
+    }
+    if (stats.lastMessageAt.isValid())
+    {
+        details.append(u"Last message: " %
+                       archiveDateTime(stats.lastMessageAt));
+    }
+    if (stats.timeouts.value_or(0) > 0)
+    {
+        QString line = u"Timeouts: " % localizeNumbers(*stats.timeouts);
+        if (stats.timeoutSeconds.value_or(0) > 0)
+        {
+            line += u", " %
+                    formatTime(static_cast<int>(std::min<qint64>(
+                        *stats.timeoutSeconds, INT_MAX))) %
+                    u" in total";
+        }
+        if (stats.lastTimeoutAt.isValid())
+        {
+            line += u", last on " % archiveDateTime(stats.lastTimeoutAt);
+            if (stats.lastTimeoutSeconds.value_or(0) > 0)
+            {
+                line += u" for " %
+                        formatTime(static_cast<int>(std::min<qint64>(
+                            *stats.lastTimeoutSeconds, INT_MAX)));
+            }
+        }
+        details.append(line);
+    }
+    if (stats.bans.value_or(0) > 0)
+    {
+        QString line = u"Bans: " % localizeNumbers(*stats.bans);
+        if (stats.lastBanAt.isValid())
+        {
+            line += u", last on " % archiveDateTime(stats.lastBanAt);
+        }
+        details.append(line);
+    }
+    if (stats.deletedMessages.value_or(0) > 0)
+    {
+        details.append(u"Deleted messages: " %
+                       localizeNumbers(*stats.deletedMessages));
+    }
+    if (stats.subMonths.value_or(0) > 0)
+    {
+        QString line =
+            u"Subscribed for " % archiveCount(*stats.subMonths, "month");
+        if (!stats.subTier.isEmpty())
+        {
+            line += u" (" % stats.subTier % u")";
+        }
+        if (stats.lastSubAt.isValid())
+        {
+            line += u", last sub message on " % archiveDate(stats.lastSubAt);
+        }
+        details.append(line);
+    }
+    else if (stats.subNotices.value_or(0) > 0 && stats.lastSubAt.isValid())
+    {
+        details.append(u"Last sub message on " % archiveDate(stats.lastSubAt));
+    }
+    if (stats.giftedSubs.value_or(0) > 0)
+    {
+        details.append(u"Subs gifted: " % localizeNumbers(*stats.giftedSubs));
+    }
+    if (stats.receivedGifts.value_or(0) > 0)
+    {
+        details.append(u"Gift subs received: " %
+                       localizeNumbers(*stats.receivedGifts));
+    }
+    if (stats.bits.value_or(0) > 0)
+    {
+        details.append(u"Bits cheered: " % localizeNumbers(*stats.bits));
+    }
+    QStringList otherNames;
+    for (const auto &name : stats.names)
+    {
+        if (!name.login.isEmpty() &&
+            name.login.compare(this->userName_, Qt::CaseInsensitive) != 0 &&
+            !otherNames.contains(name.login))
+        {
+            otherNames.append(name.login);
+        }
+    }
+    if (!otherNames.isEmpty())
+    {
+        details.append(u"Also seen as: " % otherNames.join(", "));
+    }
+    if (stats.otherChannels.value_or(0) > 0)
+    {
+        QString line =
+            u"Also chats in " %
+            archiveCount(*stats.otherChannels, "other archived channel");
+        QStringList top;
+        for (const auto &other : stats.topOtherChannels)
+        {
+            top.append(other.login % u" (" % localizeNumbers(other.messages) %
+                       u")");
+        }
+        if (!top.isEmpty())
+        {
+            line += u": " % top.join(", ");
+        }
+        details.append(line);
+    }
+    if (!stats.complete)
+    {
+        details.append("The archive was busy: counts marked + are at least "
+                       "that high");
+    }
+    const auto tooltip = details.join('\n');
+
+    this->ui_.archiveMessagesLabel->setText(summary);
+    this->ui_.archiveMessagesLabel->setToolTip(tooltip);
+    this->ui_.archiveMessagesLabel->setMouseTracking(true);
+    this->ui_.archiveMessagesLabel->show();
+
+    this->ui_.archiveModerationLabel->setText(
+        u"Moderation: " % moderation.join(", "));
+    this->ui_.archiveModerationLabel->setToolTip(tooltip);
+    this->ui_.archiveModerationLabel->setMouseTracking(true);
+    this->ui_.archiveModerationLabel->setVisible(!moderation.isEmpty());
 }
 
 void UserInfoPopup::updateUserData()
@@ -1012,6 +1362,12 @@ void UserInfoPopup::updateUserData()
 
         this->userId_ = user.id;
         this->updateNotes();
+        if (this->archiveLoader_)
+        {
+            // Further pages are asked for by id
+            this->archiveLoader_->setUser(this->userId_, this->userName_);
+        }
+        this->updateArchiveStats();
         this->avatarUrl_ = user.profileImageUrl;
 
         // copyable button for login name of users with a localized username

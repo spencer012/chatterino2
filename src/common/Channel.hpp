@@ -92,6 +92,9 @@ public:
     /// frozen.
     std::vector<MessagePtrMut> getMessageSnapshotMut(size_t nItems) const;
 
+    /// Returns up to @a nItems messages from the top (the oldest ones)
+    std::vector<MessagePtr> getOldestMessages(size_t nItems) const;
+
     /// Returns the last message (the one at the bottom). If the channel has no
     /// messages, this will return an empty shared pointer.
     MessagePtr getLastMessage() const;

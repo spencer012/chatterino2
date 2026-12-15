@@ -10,6 +10,7 @@
 #include "common/Version.hpp"
 #include "controllers/hotkeys/HotkeyCategory.hpp"
 #include "controllers/hotkeys/HotkeyController.hpp"
+#include "providers/chatarchive/ChatArchive.hpp"
 #include "providers/recentmessages/Api.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
@@ -1528,6 +1529,76 @@ void GeneralPage::initLayout(GeneralPageView &layout)
                                 s.searchIncognito)
             ->addTo(layout);
     }
+
+    layout.addSubtitle("Chat archive");
+    layout.addDescription(
+        "Loads chat history from your own chat archive (twitch-chat-logger): "
+        "messages from before you opened a channel, earlier messages on "
+        "request, and what a user wrote in a channel in the past. Channels "
+        "the archive does not record keep using the message history service.");
+    SettingWidget::checkbox("Use my chat archive", s.chatArchiveEnabled)
+        ->addKeywords({"history", "logger", "logs"})
+        ->addTo(layout);
+    SettingWidget::lineEdit("Chat archive URL", s.chatArchiveUrl,
+                            "https://archive.example.net")
+        ->setTooltip("Address of the archive's web server. \"/api/v1\" is "
+                     "added if it is missing.")
+        ->conditionallyEnabledBy(s.chatArchiveEnabled)
+        ->addTo(layout);
+    SettingWidget::secretLineEdit("Chat archive API token", s.chatArchiveToken)
+        ->setTooltip("A token with the \"read\" scope, created with the "
+                     "archive's api-token command. It is stored in "
+                     "Chatterino's settings file.")
+        ->conditionallyEnabledBy(s.chatArchiveEnabled)
+        ->addTo(layout);
+    {
+        auto *statusLabel = layout.addDescription("");
+        auto updateStatus = [statusLabel] {
+            statusLabel->setText("Status: " + chatarchive::statusText());
+        };
+        updateStatus();
+        this->managedConnections_.managedConnect(chatarchive::channelsChanged(),
+                                                 updateStatus);
+        // Turning the archive on is what first connects to it
+        s.chatArchiveEnabled.connect(
+            [updateStatus](const auto &) {
+                updateStatus();
+            },
+            this->managedConnections_, false);
+    }
+    SettingWidget::checkbox("Load message history on connect from the archive",
+                            s.chatArchiveLoadOnConnect)
+        ->setTooltip(
+            "Loads the last 15 minutes of chat, or the number of history "
+            "messages set above if that is more, and fills the gap after a "
+            "reconnect. Falls back to the message history service if the "
+            "archive can't be reached.")
+        ->conditionallyEnabledBy(s.chatArchiveEnabled)
+        ->addTo(layout);
+    SettingWidget::checkbox(
+        "Load earlier messages when scrolling up at the top of a chat",
+        s.chatArchiveLoadOnScroll)
+        ->setTooltip(
+            "Off: a bar with a \"Load earlier messages\" button appears at "
+            "the top of the chat.\nOn: scrolling up at the top loads the "
+            "previous 15 minutes by itself (at least 200 and at most 5,000 "
+            "messages).\nOther amounts are in the split menu under Channel "
+            "history either way. A chat never holds more messages than its "
+            "history length.")
+        ->conditionallyEnabledBy(s.chatArchiveEnabled)
+        ->addTo(layout);
+    SettingWidget::checkbox("Show archived messages in usercards",
+                            s.chatArchiveUsercardHistory)
+        ->setTooltip("Loads what the user wrote in the channel before, up to "
+                     "the usercard scrollback limit.")
+        ->conditionallyEnabledBy(s.chatArchiveEnabled)
+        ->addTo(layout);
+    SettingWidget::checkbox("Show archive statistics in usercards",
+                            s.chatArchiveUsercardStats)
+        ->setTooltip("Message count, first message, timeouts and bans of the "
+                     "user in the channel the usercard was opened in.")
+        ->conditionallyEnabledBy(s.chatArchiveEnabled)
+        ->addTo(layout);
 
     layout.addSubtitle("Miscellaneous");
 

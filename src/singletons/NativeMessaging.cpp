@@ -371,6 +371,13 @@ NativeMessagingServer::NativeMessagingServer()
 
 NativeMessagingServer::~NativeMessagingServer()
 {
+    if (!this->started_)
+    {
+        // The queue belongs to another instance, see `start`
+        delete this->thread;
+        return;
+    }
+
     if (!ipc::IpcQueue::remove("chatterino_gui"))
     {
         qCWarning(chatterinoNativeMessage) << "Failed to remove message queue";
@@ -392,6 +399,16 @@ NativeMessagingServer::~NativeMessagingServer()
 
 void NativeMessagingServer::start()
 {
+    // Starting replaces the message queue, which cuts off an instance that is
+    // already running. A second instance started for testing sets this.
+    if (qEnvironmentVariableIsSet("CHATTERINO2_NO_NATIVE_MESSAGING"))
+    {
+        qCDebug(chatterinoNativeMessage)
+            << "Not starting: CHATTERINO2_NO_NATIVE_MESSAGING is set";
+        return;
+    }
+
+    this->started_ = true;
     this->thread->start();
 }
 

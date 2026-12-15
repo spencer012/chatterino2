@@ -699,6 +699,22 @@ public:
         "/misc/twitch/messageHistoryLimit",
         800,
     };
+    /// The user's own chat archive (twitch-chat-logger, `/api/v1`)
+    BoolSetting chatArchiveEnabled = {"/misc/chatArchive/enabled", false};
+    QStringSetting chatArchiveUrl = {"/misc/chatArchive/url", ""};
+    QStringSetting chatArchiveToken = {"/misc/chatArchive/token", ""};
+    /// Load the history of a channel from the archive when joining it
+    BoolSetting chatArchiveLoadOnConnect = {"/misc/chatArchive/loadOnConnect",
+                                            true};
+    /// Load earlier messages when scrolling to the top instead of showing a
+    /// button there
+    BoolSetting chatArchiveLoadOnScroll = {"/misc/chatArchive/loadOnScroll",
+                                           false};
+    BoolSetting chatArchiveUsercardHistory = {
+        "/misc/chatArchive/usercardHistory", true};
+    BoolSetting chatArchiveUsercardStats = {"/misc/chatArchive/usercardStats",
+                                            true};
+
     IntSetting scrollbackSplitLimit = {
         "/misc/scrollback/splitLimit",
         1000,

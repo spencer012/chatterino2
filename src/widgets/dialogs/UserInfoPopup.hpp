@@ -8,6 +8,7 @@
 
 #include <pajlada/signals/scoped-connection.hpp>
 #include <pajlada/signals/signal.hpp>
+#include <pajlada/signals/signalholder.hpp>
 #include <QPointer>
 
 class QCheckBox;
@@ -25,6 +26,14 @@ class Split;
 class LabelButton;
 class PixmapButton;
 class LiveIndicator;
+class EarlierMessagesBar;
+
+namespace chatarchive {
+
+class EarlierLoader;
+struct UserChannelStats;
+
+}  // namespace chatarchive
 
 class UserInfoPopup final : public DraggablePopup
 {
@@ -51,6 +60,12 @@ private:
     void installEvents();
     void updateUserData();
     void updateLatestMessages();
+    /// Offers the user's older messages in this channel from the chat archive
+    /// and loads the first of them
+    void updateArchiveHistory();
+    /// Asks the chat archive what it knows about the user in this channel
+    void updateArchiveStats();
+    void showArchiveStats(const chatarchive::UserChannelStats &stats);
     void updateNotes();
     /// Adds "Open in streamlink" (disabled while not live) and prefetches
     /// the stream's qualities.
@@ -82,6 +97,12 @@ private:
     std::unique_ptr<pajlada::Signals::ScopedConnection>
         userDataUpdatedConnection_;
 
+    /// Loads the user's older messages into the usercard's view
+    std::shared_ptr<chatarchive::EarlierLoader> archiveLoader_;
+    pajlada::Signals::SignalHolder archiveConnections_;
+    /// Channel and user the archive statistics were last asked for
+    QString archiveStatsKey_;
+
     // If we should close the dialog automatically if the user clicks out
     // Set based on the "Automatically close usercard when it loses focus" setting
     // Pinned status is tracked in DraggablePopup::isPinned_.
@@ -99,6 +120,8 @@ private:
         Label *userIDLabel = nullptr;
         Label *followageLabel = nullptr;
         Label *subageLabel = nullptr;
+        Label *archiveMessagesLabel = nullptr;
+        Label *archiveModerationLabel = nullptr;
 
         LiveIndicator *liveIndicator = nullptr;
 
@@ -108,6 +131,7 @@ private:
         LabelButton *notesAdd = nullptr;
 
         Label *noMessagesLabel = nullptr;
+        EarlierMessagesBar *archiveBar = nullptr;
         ChannelView *latestMessages = nullptr;
 
         LabelButton *usercardLabel = nullptr;
