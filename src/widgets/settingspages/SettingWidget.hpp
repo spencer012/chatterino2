@@ -102,6 +102,11 @@ public:
         lineEdit(const QString &label, QStringSetting &setting,
                  const QString &placeholderText = {});
 
+    /// A line edit that hides what is typed, for tokens and passwords
+    [[nodiscard("Must use created setting widget")]] static SettingWidget *
+        secretLineEdit(const QString &label, QStringSetting &setting,
+                       const QString &placeholderText = {});
+
     [[nodiscard("Must use created setting widget")]] static SettingWidget *
         fontButton(const QString &label, QStringSetting &familySetting,
                    std::function<QFont()> currentFont,

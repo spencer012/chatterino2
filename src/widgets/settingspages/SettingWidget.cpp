@@ -501,6 +501,18 @@ SettingWidget *SettingWidget::lineEdit(const QString &label,
     return widget;
 }
 
+SettingWidget *SettingWidget::secretLineEdit(const QString &label,
+                                             QStringSetting &setting,
+                                             const QString &placeholderText)
+{
+    auto *widget = SettingWidget::lineEdit(label, setting, placeholderText);
+    if (auto *edit = qobject_cast<QLineEdit *>(widget->actionWidget))
+    {
+        edit->setEchoMode(QLineEdit::Password);
+    }
+    return widget;
+}
+
 SettingWidget *SettingWidget::fontButton(const QString &label,
                                          QStringSetting &familySetting,
                                          std::function<QFont()> currentFont,

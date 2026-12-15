@@ -855,6 +855,44 @@ void ChannelView::performLayout(bool causedByScrollbar, bool disableAnimation)
     this->updateScrollbarLastMessageMarker(messages);
 
     this->updateGoToBottomVisibility();
+    this->updateAtTop(messages);
+}
+
+bool ChannelView::isAtTop() const
+{
+    return this->atTop_;
+}
+
+void ChannelView::updateAtTop(const MessageLayoutSnapshot &messages)
+{
+    // "At the top" has some slack: showing something above the view when it is
+    // at the top makes the view smaller, which must not end that state again
+    auto atTop = true;
+    const auto value = this->scrollBar_->getRelativeCurrentValue();
+    if (this->scrollBar_->isVisible() && value > 0)
+    {
+        constexpr qreal MAX_MESSAGES = 8;
+        const auto slack = 40.0 * this->scale();
+        atTop = value <= MAX_MESSAGES;
+        qreal scrolled = 0;
+        for (size_t i = 0; atTop && i < messages.size(); ++i)
+        {
+            const auto height = static_cast<qreal>(messages[i]->getHeight());
+            const auto remaining = value - static_cast<qreal>(i);
+            if (remaining <= 0)
+            {
+                break;
+            }
+            scrolled += height * std::min<qreal>(1, remaining);
+            atTop = scrolled <= slack;
+        }
+    }
+
+    if (atTop != this->atTop_)
+    {
+        this->atTop_ = atTop;
+        this->atTopChanged.invoke(atTop);
+    }
 }
 
 void ChannelView::updateGoToBottomVisibility()
@@ -2463,6 +2501,11 @@ void ChannelView::wheelEvent(QWheelEvent *event)
         // Ignore any scrolls where ctrl is held down - it is used for zoom
         event->ignore();
         return;
+    }
+
+    if (event->angleDelta().y() > 0 && this->atTop_)
+    {
+        this->scrolledUpAtTop.invoke();
     }
 
     if (this->scrollBar_->isVisible())

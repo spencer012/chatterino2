@@ -30,6 +30,7 @@
 #include "widgets/dialogs/UserInfoPopup.hpp"
 #include "widgets/helper/ChannelView.hpp"
 #include "widgets/helper/DebugPopup.hpp"
+#include "widgets/helper/EarlierMessagesBar.hpp"
 #include "widgets/helper/NotebookTab.hpp"
 #include "widgets/helper/ResizingTextEdit.hpp"
 #include "widgets/helper/SearchPopup.hpp"
@@ -117,6 +118,7 @@ Split::Split(QWidget *parent)
     , eventsBanner_(new ChannelEventsBanner(this))
     , view_(new ChannelView(this, this, ChannelView::Context::None,
                             getSettings()->scrollbackSplitLimit))
+    , earlierBar_(new EarlierMessagesBar(this->view_, this))
     , input_(new SplitInput(this))
     , overlay_(new SplitOverlay(this))
 {
@@ -150,6 +152,7 @@ Split::Split(QWidget *parent)
     bannerLayout->addWidget(this->raidBanner_);
     bannerLayout->addWidget(this->eventsBanner_);
     this->vbox_->addWidget(this->banners_);
+    this->vbox_->addWidget(this->earlierBar_);
     this->vbox_->addWidget(this->view_, 1);
     this->vbox_->addWidget(this->input_);
 
@@ -883,12 +886,46 @@ void Split::setChannel(IndirectChannel newChannel)
         this->pinnedBanner_->setChannel(tc);
         this->raidBanner_->setChannel(tc);
         this->eventsBanner_->setChannel(tc);
+
+        this->channelSignalHolder_.managedConnect(
+            tc->earlierMessagesStateChanged, [this] {
+                this->earlierBar_->refresh();
+            });
+        auto weak = tc->weakFromThis();
+        this->earlierBar_->setSource({
+            .state =
+                [weak] {
+                    auto channel = weak.lock();
+                    return channel ? channel->earlierMessagesState()
+                                   : chatarchive::EarlierState{};
+                },
+            .load =
+                [weak](const chatarchive::EarlierAmount &amount) {
+                    if (auto channel = weak.lock())
+                    {
+                        channel->loadEarlierMessages(amount);
+                    }
+                },
+            .cancel =
+                [weak] {
+                    if (auto channel = weak.lock())
+                    {
+                        channel->cancelEarlierMessages();
+                    }
+                },
+            .streamStart =
+                [weak] {
+                    auto channel = weak.lock();
+                    return channel ? channel->streamStartedAt() : QDateTime();
+                },
+        });
     }
     else
     {
         this->pinnedBanner_->setChannel(nullptr);
         this->raidBanner_->setChannel(nullptr);
         this->eventsBanner_->setChannel(nullptr);
+        this->earlierBar_->setSource({});
     }
 
     this->indirectChannelChangedConnection_ =

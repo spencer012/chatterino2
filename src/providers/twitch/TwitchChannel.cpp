@@ -24,6 +24,8 @@
 #include "providers/bttv/BttvEmotes.hpp"
 #include "providers/bttv/BttvLiveUpdates.hpp"
 #include "providers/bttv/liveupdates/BttvLiveUpdateMessages.hpp"
+#include "providers/chatarchive/ChatArchive.hpp"
+#include "providers/chatarchive/EarlierLoader.hpp"
 #include "providers/emoji/Emojis.hpp"
 #include "providers/ffz/FfzBadges.hpp"
 #include "providers/ffz/FfzEmotes.hpp"
@@ -56,8 +58,11 @@
 #include <QJsonValue>
 #include <QStringBuilder>
 #include <QThread>
+#include <QCoreApplication>
 #include <QTimer>
 #include <rapidjson/document.h>
+
+#include <unordered_set>
 
 using namespace Qt::StringLiterals;
 
@@ -634,6 +639,7 @@ void TwitchChannel::updateStreamStatus(
             status->uptime = QString::number(diff / 3600) + "h " +
                              QString::number(diff % 3600 / 60) + "m";
             status->uptimeSeconds = diff;
+            status->startedAt = since;
 
             status->rerun = false;
             status->streamType = stream.type;
@@ -1484,6 +1490,117 @@ void TwitchChannel::markDisconnected()
     this->disconnected_ = true;
 }
 
+namespace {
+
+/// The history loaded on connect reaches at least this far back
+constexpr qint64 ARCHIVE_HISTORY_SPAN_MS = 15LL * 60 * 1000;
+constexpr int ARCHIVE_PAGE_LINES = 5000;
+/// How long the history waits for the list of archived channels
+constexpr int ARCHIVE_CHANNELS_WAIT_MS = 4000;
+/// Up to this many loaded messages, all their ids are compared against the
+/// archive's history to drop the ones that already arrived live
+constexpr size_t ARCHIVE_DEDUPE_MESSAGES = 5000;
+
+std::shared_ptr<const std::unordered_set<QString>> loadedMessageIDs(
+    const Channel &channel)
+{
+    auto ids = std::make_shared<std::unordered_set<QString>>();
+    if (channel.countMessages() > ARCHIVE_DEDUPE_MESSAGES)
+    {
+        return ids;
+    }
+    for (const auto &message : channel.getMessageSnapshot())
+    {
+        if (!message->id.isEmpty())
+        {
+            ids->insert(message->id);
+        }
+    }
+    return ids;
+}
+
+}  // namespace
+
+bool TwitchChannel::useChatArchiveForHistory() const
+{
+    if (!chatarchive::isEnabled() || !getSettings()->chatArchiveLoadOnConnect)
+    {
+        return false;
+    }
+    const auto info = chatarchive::channelInfo(this->getName());
+    return info && info->collecting;
+}
+
+void TwitchChannel::whenArchiveChannelsKnown(std::function<void()> then)
+{
+    // `coverage` is what asks for the list, so it goes first
+    if (!chatarchive::isEnabled() ||
+        !getSettings()->chatArchiveLoadOnConnect ||
+        chatarchive::coverage(this->getName()) !=
+            chatarchive::Coverage::Unknown ||
+        !chatarchive::channelsPending())
+    {
+        then();
+        return;
+    }
+
+    // Right after startup the list is still on its way. It is asked for once
+    // for all channels, so this is one short wait and not one per channel.
+    auto done = std::make_shared<bool>(false);
+    auto finish = [weak = this->weakFromThis(), done, then = std::move(then)] {
+        auto self = weak.lock();
+        if (!self || *done)
+        {
+            return;
+        }
+        *done = true;
+        self->archiveChannelsWait_.clear();
+        then();
+    };
+    this->archiveChannelsWait_.clear();
+    this->archiveChannelsWait_.managedConnect(
+        chatarchive::channelsChanged(), [finish] {
+            // Not from inside the signal: finishing drops this connection
+            QTimer::singleShot(0, QCoreApplication::instance(), finish);
+        });
+    // Loading the list failed without a word, or the archive is slow
+    QTimer::singleShot(ARCHIVE_CHANNELS_WAIT_MS, QCoreApplication::instance(),
+                       finish);
+}
+
+void TwitchChannel::addRecentMessages(const std::vector<MessagePtr> &history)
+{
+    // Messages that arrived live while the history was on its way are part of
+    // the history too
+    const auto loaded = loadedMessageIDs(*this);
+    std::vector<MessagePtr> messages;
+    messages.reserve(history.size());
+    for (const auto &message : history)
+    {
+        if (message->id.isEmpty() || !loaded->contains(message->id))
+        {
+            messages.push_back(message);
+        }
+    }
+
+    this->addMessagesAtStart(messages);
+
+    std::vector<MessagePtr> msgs;
+    for (const auto &msg : messages)
+    {
+        const auto highlighted = msg->flags.has(MessageFlag::Highlighted);
+        const auto showInMentions = msg->flags.has(MessageFlag::ShowInMentions);
+        const auto suppressMentions =
+            msg->flags.has(MessageFlag::DoNotShowInMentions);
+        if (highlighted && showInMentions && !suppressMentions)
+        {
+            msgs.push_back(msg);
+        }
+    }
+
+    getApp()->getTwitch()->getMentionsChannel()->fillInMissingMessages(msgs);
+}
+
 void TwitchChannel::loadRecentMessages()
 {
     if (!getSettings()->loadTwitchMessageHistoryOnConnect)
@@ -1496,6 +1613,20 @@ void TwitchChannel::loadRecentMessages()
         return;  // already loading
     }
 
+    this->whenArchiveChannelsKnown([this] {
+        if (this->useChatArchiveForHistory())
+        {
+            this->loadRecentMessagesFromArchive();
+        }
+        else
+        {
+            this->loadRecentMessagesFromService();
+        }
+    });
+}
+
+void TwitchChannel::loadRecentMessagesFromService()
+{
     auto weak = this->weakFromThis();
     recentmessages::load(
         this->getName(), weak,
@@ -1507,26 +1638,8 @@ void TwitchChannel::loadRecentMessages()
                 return;
             }
 
-            tc->addMessagesAtStart(messages);
+            tc->addRecentMessages(messages);
             tc->loadingRecentMessages_.clear();
-
-            std::vector<MessagePtr> msgs;
-            for (const auto &msg : messages)
-            {
-                const auto highlighted =
-                    msg->flags.has(MessageFlag::Highlighted);
-                const auto showInMentions =
-                    msg->flags.has(MessageFlag::ShowInMentions);
-                const auto suppressMentions =
-                    msg->flags.has(MessageFlag::DoNotShowInMentions);
-                if (highlighted && showInMentions && !suppressMentions)
-                {
-                    msgs.push_back(msg);
-                }
-            }
-
-            getApp()->getTwitch()->getMentionsChannel()->fillInMissingMessages(
-                msgs);
         },
         [weak]() {
             auto shared = weak.lock();
@@ -1539,6 +1652,118 @@ void TwitchChannel::loadRecentMessages()
         },
         getSettings()->twitchMessageHistoryLimit.getValue(), std::nullopt,
         std::nullopt, false);
+}
+
+void TwitchChannel::loadRecentMessagesFromArchive()
+{
+    // The last `twitchMessageHistoryLimit` lines or the last 15 minutes,
+    // whichever is more, as far as they fit into this channel
+    struct Progress {
+        QStringList lines;
+        size_t capacity = 0;
+        qint64 floorMs = 0;
+    };
+    auto progress = std::make_shared<Progress>();
+    const auto limit = this->messageLimit();
+    const auto count = this->countMessages();
+    progress->capacity = count >= limit ? 0 : limit - count;
+    progress->floorMs =
+        QDateTime::currentMSecsSinceEpoch() - ARCHIVE_HISTORY_SPAN_MS;
+
+    if (progress->capacity == 0)
+    {
+        this->loadingRecentMessages_.clear();
+        return;
+    }
+
+    auto weak = this->weakFromThis();
+
+    auto build = [weak, progress] {
+        auto self = weak.lock();
+        if (!self)
+        {
+            return;
+        }
+        chatarchive::BuildOptions options;
+        options.dateBefore = self->lastDate_;
+        options.skipIDs = loadedMessageIDs(*self);
+        chatarchive::buildMessages(
+            std::move(progress->lines), weak, std::move(options),
+            [weak](chatarchive::BuiltMessages built) {
+                auto self = weak.lock();
+                if (!self)
+                {
+                    return;
+                }
+                if (built.lastDate.isValid())
+                {
+                    self->lastDate_ = built.lastDate;
+                }
+                self->addRecentMessages(built.messages);
+                self->loadingRecentMessages_.clear();
+                self->earlierMessagesStateChanged.invoke();
+            });
+    };
+
+    // Shared with itself, so a page can ask for the page before it
+    auto request = std::make_shared<
+        std::function<void(const chatarchive::IrcQuery &)>>();
+    *request = [weak, progress, build,
+                weakRequest = std::weak_ptr(request)](
+                   const chatarchive::IrcQuery &query) {
+        auto self = weak.lock();
+        auto request = weakRequest.lock();
+        if (!self || !request)
+        {
+            return;
+        }
+        chatarchive::fetchIrc(
+            self->getName(), query, chatarchive::Priority::Background,
+            [progress, build, request](chatarchive::RawPage page) {
+                const auto oldestMs = page.oldestMs;
+                page.lines.append(std::move(progress->lines));
+                progress->lines = std::move(page.lines);
+
+                const auto loaded =
+                    static_cast<size_t>(progress->lines.size());
+                if (page.hasMore && oldestMs > progress->floorMs &&
+                    loaded < progress->capacity)
+                {
+                    chatarchive::IrcQuery next;
+                    next.cursor = page.prevCursor;
+                    next.afterMs = progress->floorMs;
+                    next.limit = static_cast<int>(std::min<size_t>(
+                        ARCHIVE_PAGE_LINES, progress->capacity - loaded));
+                    (*request)(next);
+                    return;
+                }
+                build();
+            },
+            [weak, progress, build](const chatarchive::Error &error) {
+                auto self = weak.lock();
+                if (!self)
+                {
+                    return;
+                }
+                if (!progress->lines.isEmpty())
+                {
+                    // Later pages failed, show what we got
+                    build();
+                    return;
+                }
+                qCDebug(chatterinoRecentMessages)
+                    << "Chat archive has no history for" << self->getName()
+                    << "-" << error.message;
+                self->loadRecentMessagesFromService();
+            });
+    };
+
+    chatarchive::IrcQuery first;
+    first.limit = static_cast<int>(std::clamp<size_t>(
+        static_cast<size_t>(
+            std::max(1, getSettings()->twitchMessageHistoryLimit.getValue())),
+        1, std::min<size_t>(ARCHIVE_PAGE_LINES, progress->capacity)));
+    (*request)(first);
 }
 
 void TwitchChannel::loadRecentMessagesReconnect()
@@ -1568,6 +1793,63 @@ void TwitchChannel::loadRecentMessagesReconnect()
             std::min(static_cast<int>(secondsSinceDisconnect + 1) * 10, limit);
     }
 
+    if (!this->useChatArchiveForHistory() || !this->lastConnectedAt_)
+    {
+        this->loadRecentMessagesReconnectFromService(limit, now);
+        return;
+    }
+
+    const auto toMs = [](std::chrono::time_point<std::chrono::system_clock> t) {
+        return static_cast<qint64>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                t.time_since_epoch())
+                .count());
+    };
+    chatarchive::IrcQuery query;
+    query.limit = std::clamp(limit, 1, ARCHIVE_PAGE_LINES);
+    query.afterMs = toMs(*this->lastConnectedAt_);
+    query.beforeMs = toMs(now);
+
+    auto weak = this->weakFromThis();
+    chatarchive::fetchIrc(
+        this->getName(), query, chatarchive::Priority::Background,
+        [weak](chatarchive::RawPage page) {
+            auto self = weak.lock();
+            if (!self)
+            {
+                return;
+            }
+            chatarchive::BuildOptions options;
+            options.dateBefore = self->lastDate_;
+            chatarchive::buildMessages(
+                std::move(page.lines), weak, std::move(options),
+                [weak](chatarchive::BuiltMessages built) {
+                    auto self = weak.lock();
+                    if (!self)
+                    {
+                        return;
+                    }
+                    if (built.lastDate.isValid())
+                    {
+                        self->lastDate_ = built.lastDate;
+                    }
+                    self->fillInMissingMessages(built.messages);
+                    self->loadingRecentMessages_.clear();
+                });
+        },
+        [weak, limit, now](const chatarchive::Error &) {
+            auto self = weak.lock();
+            if (!self)
+            {
+                return;
+            }
+            self->loadRecentMessagesReconnectFromService(limit, now);
+        });
+}
+
+void TwitchChannel::loadRecentMessagesReconnectFromService(
+    int limit, std::chrono::time_point<std::chrono::system_clock> now)
+{
     auto weak = this->weakFromThis();
     recentmessages::load(
         this->getName(), weak,
@@ -1591,6 +1873,55 @@ void TwitchChannel::loadRecentMessagesReconnect()
             shared->loadingRecentMessages_.clear();
         },
         limit, this->lastConnectedAt_, now, true);
+}
+
+chatarchive::EarlierLoader &TwitchChannel::earlierLoader()
+{
+    if (!this->earlierLoader_)
+    {
+        this->earlierLoader_ = std::make_shared<chatarchive::EarlierLoader>(
+            this->weakFromThis(), this->weak_from_this());
+        // The loader belongs to this channel, so the connection can't outlive
+        // either of them
+        std::ignore = this->earlierLoader_->stateChanged.connect([this] {
+            this->earlierMessagesStateChanged.invoke();
+        });
+    }
+    return *this->earlierLoader_;
+}
+
+void TwitchChannel::loadEarlierMessages(const chatarchive::EarlierAmount &amount)
+{
+    this->earlierLoader().load(amount);
+}
+
+QDateTime TwitchChannel::streamStartedAt() const
+{
+    const auto status = this->accessStreamStatus();
+    if (!status->live || !status->startedAt.isValid())
+    {
+        return {};
+    }
+    return status->startedAt;
+}
+
+void TwitchChannel::cancelEarlierMessages()
+{
+    if (this->earlierLoader_)
+    {
+        this->earlierLoader_->cancel();
+    }
+}
+
+chatarchive::EarlierState TwitchChannel::earlierMessagesState()
+{
+    if (!chatarchive::isEnabled() ||
+        chatarchive::coverage(this->getName()) !=
+            chatarchive::Coverage::Archived)
+    {
+        return {};
+    }
+    return this->earlierLoader().state();
 }
 
 void TwitchChannel::refreshPubSub()

@@ -24,6 +24,7 @@
 #include <IrcMessage>
 #include <pajlada/signals/signalholder.hpp>
 #include <QColor>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QRegularExpression>
 
@@ -69,6 +70,12 @@ struct HelixPinnedChatMessage;
 
 class TwitchIrcServer;
 class TwitchAccount;
+
+namespace chatarchive {
+class EarlierLoader;
+struct EarlierAmount;
+struct EarlierState;
+}  // namespace chatarchive
 
 const int MAX_QUEUED_REDEMPTIONS = 16;
 
@@ -123,6 +130,8 @@ public:
          * @lua@field uptime number Seconds since the stream started.
          */
         int uptimeSeconds = 0;
+        /// When the stream started, invalid while offline
+        QDateTime startedAt;
         QString streamType;
         QString streamId;
     };
@@ -418,6 +427,23 @@ public:
 
     bool isLoadingRecentMessages() const;
 
+    /// Loads older messages from the chat archive and puts them in front of
+    /// the loaded ones, up to this channel's message limit.
+    void loadEarlierMessages(const chatarchive::EarlierAmount &amount);
+
+    /// When the current stream started (to the minute). Invalid if offline.
+    QDateTime streamStartedAt() const;
+
+    /// Stops loading earlier messages. What was loaded so far stays.
+    void cancelEarlierMessages();
+
+    /// Whether earlier messages can be loaded and how the last load went
+    chatarchive::EarlierState earlierMessagesState();
+
+    /// Invoked when loading earlier messages started, finished or became
+    /// available
+    pajlada::Signals::NoArgSignal earlierMessagesStateChanged;
+
     const std::vector<HelixMinimalUser> &getSharedChatSessionParticipants()
         const;
     // Pinned message
@@ -507,6 +533,23 @@ private:
     void refreshCheerEmotes();
     void loadRecentMessages();
     void loadRecentMessagesReconnect();
+    /// Loads the history from the recent-messages service
+    void loadRecentMessagesFromService();
+    /// Loads the history from the chat archive. Falls back to the
+    /// recent-messages service if the archive can't provide it.
+    void loadRecentMessagesFromArchive();
+    void loadRecentMessagesReconnectFromService(
+        int limit, std::chrono::time_point<std::chrono::system_clock> now);
+    /// Adds a loaded history in front of the messages of this channel
+    void addRecentMessages(const std::vector<MessagePtr> &history);
+    /// Whether the history of this channel should come from the chat archive:
+    /// only when the archive is recording it, because the newest lines of a
+    /// channel it stopped recording are not the recent chat
+    bool useChatArchiveForHistory() const;
+    /// Runs @a then once it is known which channels the archive has, or right
+    /// away if the archive is not used for the history
+    void whenArchiveChannelsKnown(std::function<void()> then);
+    chatarchive::EarlierLoader &earlierLoader();
     void cleanUpReplyThreads();
     void showLoginMessage();
 
@@ -609,6 +652,8 @@ private:
     std::optional<std::chrono::time_point<std::chrono::system_clock>>
         lastConnectedAt_{};
     std::atomic_flag loadingRecentMessages_ = ATOMIC_FLAG_INIT;
+    /// Created when earlier messages are first asked for
+    std::shared_ptr<chatarchive::EarlierLoader> earlierLoader_;
     std::unordered_map<QString, std::weak_ptr<MessageThread>> threads_;
 
 protected:
@@ -711,6 +756,8 @@ private:
     QDateTime nextSharedChatSessionProbe_;
 
     pajlada::Signals::SignalHolder signalHolder_;
+    /// Waits for the list of archived channels before loading the history
+    pajlada::Signals::SignalHolder archiveChannelsWait_;
 
     eventsub::SubscriptionHandle eventSubChannelModerateHandle;
     eventsub::SubscriptionHandle eventSubAutomodMessageHoldHandle;

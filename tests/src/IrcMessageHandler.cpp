@@ -24,6 +24,7 @@
 #include "mocks/TwitchIrcServer.hpp"
 #include "mocks/UserData.hpp"
 #include "providers/bttv/BttvBadges.hpp"
+#include "providers/chatarchive/ChatArchive.hpp"
 #include "providers/ffz/FfzBadges.hpp"
 #include "providers/seventv/SeventvBadges.hpp"
 #include "providers/twitch/api/Helix.hpp"
@@ -710,6 +711,91 @@ TEST(IrcMessageHandler, RecentMessagesDoNotUpdateCurrentUserState)
     delete liveMessage;
     ASSERT_EQ(liveSink.messages().size(), 1);
     EXPECT_TRUE(channel->isVip());
+}
+
+TEST(IrcMessageHandler, ChatArchiveBuildsHistory)
+{
+    MockApplication app(QString::fromUtf8(SETTINGS_DEFAULT));
+    initializeHelix(&app.helix);
+    auto channel = std::make_shared<TwitchChannel>("pajlada");
+
+    // Noon UTC, so the day is the same in (nearly) every time zone
+    const qint64 day1 = 1700049600000;  // 2023-11-15 12:00:00 UTC
+    const qint64 day2 = day1 + 24LL * 60 * 60 * 1000;
+    const auto line = [](qint64 ms, const QString &id, const QString &text) {
+        return QString("@historical=1;rm-received-ts=%1;tmi-sent-ts=%1;id=%2;"
+                       "room-id=11148817;user-id=117691339;display-name=Mm2PL;"
+                       "badges=;badge-info=;flags=;user-type=;emotes= "
+                       ":mm2pl!mm2pl@mm2pl.tmi.twitch.tv PRIVMSG #pajlada :%3")
+            .arg(ms)
+            .arg(id, text);
+    };
+    const QStringList lines{
+        line(day1, "id-1", "first"),
+        line(day1 + 1000, "id-2", "second"),
+        "not an irc line at all \x01",
+        line(day2, "id-3", "third"),
+    };
+    const auto build = [&](chatarchive::BuildOptions options) {
+        std::optional<chatarchive::BuiltMessages> result;
+        chatarchive::buildMessages(lines, channel, std::move(options),
+                                   [&](chatarchive::BuiltMessages built) {
+                                       result = std::move(built);
+                                   });
+        for (int i = 0; i < 2000 && !result; i++)
+        {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        }
+        EXPECT_TRUE(result.has_value());
+        return result.value_or(chatarchive::BuiltMessages{});
+    };
+    const auto texts = [](const chatarchive::BuiltMessages &built) {
+        QStringList out;
+        for (const auto &message : built.messages)
+        {
+            out.append(message->flags.has(MessageFlag::System)
+                           ? QString("<date>")
+                           : message->messageText);
+        }
+        return out;
+    };
+    const auto date1 = QDateTime::fromMSecsSinceEpoch(day1).date();
+    const auto date2 = QDateTime::fromMSecsSinceEpoch(day2).date();
+
+    // Nothing above, and the channel continues on the second day: only the
+    // change of day inside the page gets a date line
+    auto built = build({.dateAfter = date2});
+    EXPECT_EQ(texts(built), (QStringList{"first", "second", "<date>", "third"}));
+    EXPECT_EQ(built.lastDate, date2);
+    for (const auto &message : built.messages)
+    {
+        if (!message->flags.has(MessageFlag::System))
+        {
+            EXPECT_TRUE(message->flags.has(MessageFlag::RecentMessage));
+        }
+    }
+    EXPECT_EQ(built.messages.front()->timestamp.toMSecsSinceEpoch(), day1);
+
+    // The channel continues on a later day, and the message above is from an
+    // earlier one
+    built = build({
+        .dateBefore = date1.addDays(-1),
+        .dateAfter = date2.addDays(1),
+    });
+    EXPECT_EQ(texts(built), (QStringList{"<date>", "first", "second", "<date>",
+                                         "third", "<date>"}));
+
+    // Messages that are loaded already are left out
+    auto skip = std::make_shared<std::unordered_set<QString>>();
+    skip->insert("id-2");
+    built = build({.dateAfter = date2, .skipIDs = skip});
+    EXPECT_EQ(texts(built), (QStringList{"first", "<date>", "third"}));
+
+    // ... and no date lines remain when all of them are
+    skip->insert("id-1");
+    skip->insert("id-3");
+    built = build({.dateAfter = date2.addDays(1), .skipIDs = skip});
+    EXPECT_TRUE(built.messages.empty());
 }
 
 TEST_P(TestIrcMessageHandlerP, CloneElements)

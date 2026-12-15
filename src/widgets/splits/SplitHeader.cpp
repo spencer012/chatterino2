@@ -34,6 +34,7 @@
 #include "widgets/dialogs/SettingsDialog.hpp"
 #include "widgets/helper/ChannelView.hpp"
 #include "widgets/helper/CommonTexts.hpp"
+#include "widgets/helper/EarlierMessagesBar.hpp"
 #include "widgets/Label.hpp"
 #include "widgets/splits/PinnedMessageWidget.hpp"
 #include "widgets/splits/Split.hpp"
@@ -507,6 +508,32 @@ std::unique_ptr<QMenu> SplitHeader::createMainMenu()
     {
         history = new QMenu("Channel history", menu.get());
         const auto channelName = twitchChannel->getName();
+
+        const auto earlier = twitchChannel->earlierMessagesState();
+        if (earlier.available)
+        {
+            auto *loadEarlier = history->addMenu(
+                earlier.loading ? "Loading earlier messages..."
+                : earlier.full  ? "Load earlier messages (message limit "
+                                  "reached)"
+                : earlier.exhausted
+                    ? "Load earlier messages (none left in the archive)"
+                    : "Load earlier messages");
+            loadEarlier->setEnabled(!earlier.loading && !earlier.full &&
+                                    !earlier.exhausted);
+            EarlierMessagesBar::addAmountActions(
+                loadEarlier, this,
+                [weak = twitchChannel->weakFromThis()](
+                    const chatarchive::EarlierAmount &amount) {
+                    if (auto channel = weak.lock())
+                    {
+                        channel->loadEarlierMessages(amount);
+                    }
+                },
+                twitchChannel->streamStartedAt(), earlier.oldest);
+            history->addSeparator();
+        }
+
         const auto override =
             getSettings()->channelScrollbackOverride(channelName);
         auto *useDefault = history->addAction(

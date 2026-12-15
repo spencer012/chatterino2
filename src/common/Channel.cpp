@@ -163,6 +163,21 @@ std::vector<MessagePtrMut> Channel::getMessageSnapshotMut(size_t nItems) const
     });
 }
 
+std::vector<MessagePtr> Channel::getOldestMessages(size_t nItems) const
+{
+    std::vector<MessagePtr> messages;
+    for (size_t i = 0; i < nItems; ++i)
+    {
+        auto message = this->messages_.get(i);
+        if (!message)
+        {
+            break;
+        }
+        messages.push_back(std::move(*message));
+    }
+    return messages;
+}
+
 MessagePtr Channel::getLastMessage() const
 {
     auto last = this->messages_.last();

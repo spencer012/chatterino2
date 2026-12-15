@@ -82,6 +82,8 @@ private:
     void syncChannels(const QJsonArray &twitchChannels);
 
     ReceiverThread *thread;
+    /// Whether this instance took the message queue of the browser extension
+    bool started_ = false;
 
     /// This vector contains all channels that are open the user's browser.
     /// These channels are joined to be able to switch channels more quickly.

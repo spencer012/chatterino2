@@ -27,6 +27,7 @@ class SplitOverlay;
 class PinnedMessageWidget;
 class RaidBannerWidget;
 class ChannelEventsBanner;
+class EarlierMessagesBar;
 class SelectChannelDialog;
 class OverlayWindow;
 class ChannelPointsPopup;
@@ -205,6 +206,8 @@ private:
     RaidBannerWidget *const raidBanner_;
     ChannelEventsBanner *const eventsBanner_;
     ChannelView *const view_;
+    /// Loads older messages from the chat archive, shown above the view
+    EarlierMessagesBar *const earlierBar_;
     SplitInput *const input_;
     SplitOverlay *const overlay_;
 
