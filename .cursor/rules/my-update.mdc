@@ -385,3 +385,41 @@ This is a fork of an existing open source project with some custom functionality
    - **Fix**: Holding middle click to scroll made the cursor flicker between two sizes on every 20 ms scroll tick. On Windows, `QGuiApplication::changeOverrideCursor` calls `SetCursor` once per screen, each scaled for that screen, so with monitors at different scales (175% and 100% here) every call flashed both sizes. Upstream called it on every tick.
    - **Files Modified**:
      - `src/widgets/helper/ChannelView.hpp/.cpp` - `setScrollCursor` remembers the cursor last shown (`scrollCursor_`) and only changes the override cursor when the scroll direction changes. `enableScrolling`/`disableScrolling` set and clear it.
+
+19. **Chat archive integration (own twitch-chat-logger server)**
+   - **Feature**: Chatterino can read chat history from a self-hosted twitch-chat-logger archive (`/api/v1`, bearer token with the `read` scope). The archive replays recorded chat as raw IRC lines in the shape of the recent-messages service, so archived history is built by the same message builder as live chat and looks the same. Four things use it:
+     - **History on connect**: the last 15 minutes of chat or "Max number of history messages to load on connect" lines, whichever is more, limited to what the split can hold. Gaps after a reconnect are filled from the archive too. Only channels the archive is recording right now use it; all others, and any failure, use the message history service.
+     - **Load earlier messages**: a bar above the chat appears when the view is scrolled to its top: "Load earlier messages" (the previous 15 minutes, at least 200 and at most 5,000 messages), a menu with other amounts (1 / 6 / 24 hours, back to the start of the stream, back to a date and time, everything that fits) and the time of the oldest loaded message. With "Load earlier messages when scrolling up at the top of a chat" the button is gone and scrolling up at the top loads the standard amount. The same amounts are in the split menu under Channel history > Load earlier messages.
+     - **Usercard history**: the usercard loads what the user wrote in that channel before (and timeouts/bans against them) and has the same bar for more, up to the usercard scrollback limit.
+     - **Usercard statistics**: "Archived messages: N since <date>" and "Moderation: ..." lines for that channel only, with the details in the tooltip.
+   - **Settings** (Settings > General > Advanced > Chat archive): `/misc/chatArchive/enabled`, `url`, `token`, `loadOnConnect`, `loadOnScroll`, `usercardHistory`, `usercardStats`. A status line shows whether the archive answers and how many channels it has. Everything is off until a URL and token are entered.
+   - **Files Added**:
+     - `src/providers/chatarchive/ChatArchiveTypes.hpp` - Query, page, channel, user statistics and error types.
+     - `src/providers/chatarchive/ChatArchiveImpl.hpp/.cpp` - Pure functions: URL building, JSON parsing, error classification, time of a raw line.
+     - `src/providers/chatarchive/ChatArchive.hpp/.cpp` - The client (GUI thread only): request queue, list of archived channels, `fetchIrc`, `fetchUserStats`, `buildMessages`.
+     - `src/providers/chatarchive/EarlierLoader.hpp/.cpp` - Puts older messages in front of a channel's messages, page by page.
+     - `src/widgets/helper/EarlierMessagesBar.hpp/.cpp` - The bar above a view, and `addAmountActions` for menus.
+     - `tests/src/ChatArchive.cpp` - URL, parsing and error tests.
+   - **Files Modified**:
+     - `src/singletons/Settings.hpp` - The settings above.
+     - `src/common/Channel.hpp/.cpp` - `getOldestMessages(n)`.
+     - `src/providers/twitch/TwitchChannel.hpp/.cpp` - `loadRecentMessages` and `loadRecentMessagesReconnect` pick the archive or the service (`whenArchiveChannelsKnown`, `useChatArchiveForHistory`, `loadRecentMessagesFromArchive`, `...FromService`, shared `addRecentMessages`). `loadEarlierMessages`, `cancelEarlierMessages`, `earlierMessagesState`, `earlierMessagesStateChanged`, `streamStartedAt` (new `StreamStatus::startedAt`).
+     - `src/singletons/NativeMessaging.hpp/.cpp` - With the environment variable `CHATTERINO2_NO_NATIVE_MESSAGING` set, the browser-extension message queue is neither taken on start nor removed on exit. See the testing note below.
+     - `src/widgets/helper/ChannelView.hpp/.cpp` - `isAtTop()`, `atTopChanged`, `scrolledUpAtTop` (wheel up while at the top).
+     - `src/widgets/splits/Split.hpp/.cpp` - Owns the bar between the banners and the view.
+     - `src/widgets/splits/SplitHeader.cpp` - "Load earlier messages" submenu.
+     - `src/widgets/dialogs/UserInfoPopup.hpp/.cpp` - `updateArchiveHistory`, `updateArchiveStats`, `showArchiveStats`, the bar and two header labels.
+     - `src/widgets/settingspages/GeneralPage.cpp`, `SettingWidget.hpp/.cpp` - Settings section, `SettingWidget::secretLineEdit` (masked input for the token).
+     - `tests/src/IrcMessageHandler.cpp` - `ChatArchiveBuildsHistory` (date lines, already loaded messages).
+   - **Behavior Notes**:
+     - A load never puts more messages into a channel than its message limit: every request asks for at most the free space, and loading stops with "message limit reached" when the channel is full. Raising the limit is left to the user (default or per-channel history length).
+     - "15 minutes" is measured back from the oldest loaded message. In a quiet chat with fewer than 200 lines in that span, the loader reaches further back until it has 200.
+     - The archive answers in pages of up to 5,000 lines and each page is built in slices of about 4 ms on the GUI thread (message building reads channel state that isn't thread-safe), so large loads don't freeze the UI. JSON is parsed on the thread pool.
+     - Messages already in the channel are skipped by id, so history that overlaps live chat isn't doubled. This now also covers history from the message history service (`addRecentMessages`), where messages that arrived live while the request was running used to appear twice. Date lines are added where the day changes.
+     - Line times are Twitch's `tmi-sent-ts` in the archive and in live chat, so "before the oldest loaded message" is exact. Lines of the same millisecond are asked for again and dropped by id.
+     - At most 4 requests run at once and requests the user asked for go first. A busy answer (429) is retried up to 4 times with growing delays. After the archive could not be reached, automatic loads skip it for 60 seconds and use the message history service; loads the user asked for always try.
+     - The list of archived channels (`GET /channels`) is loaded once, refreshed every 10 minutes and after the settings changed (800 ms after the last change). If the first load fails it is retried every 30 seconds, so features appear once the archive is reachable. History on connect waits up to 4 seconds for the first load (one wait at startup, shared by all channels), because the newest lines of a channel the archive stopped recording are not its recent chat. The bar only appears for channels the archive has messages for.
+     - The usercard asks by login first and by user id once Twitch answered, so earlier names are found. It also works for accounts Twitch no longer returns.
+     - The token is stored in `settings.json` like the Twitch OAuth tokens. Nothing about the archive (URL, token, host names) is in the repository.
+     - The archive endpoints this needs: `GET /api/v1/channels`, `GET /api/v1/channels/{login}/irc` (`limit`, `before`, `after`, `cursor`, `user_id`, `user_login`), `GET /api/v1/channels/{login}/users/{id | login:<login>}`. Their contract is in the archive's `docs/api-v1.md`.
+     - **Testing with a second instance**: a second Chatterino next to the one in use must not share its machine-wide resources. Start it with `--portable --portable-dir <empty dir>` and `CHATTERINO2_NO_NATIVE_MESSAGING=1` (otherwise it replaces the running instance's browser-extension queue), and give its profile `/external/replay/enabled: false` (the replay server port is shared) and its own `/external/mcp/port`. Don't use `--channels`: settings can't be opened then. Put the tabs into `Settings/window-layout.json` instead.
