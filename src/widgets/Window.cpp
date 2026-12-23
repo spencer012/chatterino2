@@ -150,7 +150,12 @@ bool Window::event(QEvent *event)
     switch (event->type())
     {
         case QEvent::WindowActivate: {
-            getApp()->getWindows()->selectedWindow_ = this;
+            // Closing a focused popup while quitting activates the window behind
+            // it, the window manager can be gone by then
+            if (!isAppAboutToQuit())
+            {
+                getApp()->getWindows()->selectedWindow_ = this;
+            }
             break;
         }
 
