@@ -424,3 +424,38 @@ This is a fork of an existing open source project with some custom functionality
      - The archive endpoints this needs: `GET /api/v1/channels`, `GET /api/v1/channels/{login}/irc` (`limit`, `before`, `after`, `cursor`, `user_id`, `user_login`), `GET /api/v1/channels/{login}/users/{id | login:<login>}`. Their contract is in the archive's `docs/api-v1.md`.
      - **Testing with a second instance**: a second Chatterino next to the one in use must not share its machine-wide resources. Start it with `--portable --portable-dir <empty dir>` and `CHATTERINO2_NO_NATIVE_MESSAGING=1` (otherwise it replaces the running instance's browser-extension queue), and give its profile `/external/replay/enabled: false` (the replay server port is shared) and its own `/external/mcp/port`. Don't use `--channels`: settings can't be opened then. Put the tabs into `Settings/window-layout.json` instead.
      - **"The chat archive is unreachable (UnknownNetworkError)" while the same URL works in a browser or with curl**: seen when the archive is only reachable through a VPN or overlay network and a per-application split-tunnel rule pins Chatterino's sockets to another interface. The request then hangs for about a minute before it fails, and history falls back to the recent-messages service. Use a URL that Chatterino can reach (for example a reverse proxy on loopback), or change the rule. Such rules go by program path, so a test copy in another folder can work while the installed one fails; test from the real location.
+
+20. **Emote search (find an emote by describing it)**
+   - **Feature**: `Ctrl+Shift+E` in a chat input opens a popup where an emote is found by what it looks like ("both fingers pointing in") or by its name. Enter, Tab or a click inserts it. It covers every emote usable in the channel: 7TV/BTTV/FFZ, global emotes and the user's Twitch emotes.
+   - **Optional at build time**: CMake option `CHATTERINO_EMOTE_SEARCH` (default `OFF`, `On` in `my_build.ps1 -Configure`), which defines `CHATTERINO_WITH_EMOTE_SEARCH`. No libraries are added either way. With it off, the sources, settings, hotkey and settings section don't exist.
+   - **How it works**:
+     1. A vision model (OpenRouter, `deepseek/deepseek-v4.1-flash-1214`) describes each emote once, in fixed lines (WHAT, POSE, FACE, MOVE, TEXT, MOOD, SEARCH). Animated emotes are sent as one picture with 4 frames spread over the loop. Roughly $0.10 per 1,000 emotes.
+     2. The lines and search phrases are embedded separately (about 11 per emote) with Nemotron 3.5 Embed 1B, cut to 512 dimensions, one byte each.
+     3. A search is embedded with the same model. Score = similarity to the whole description + the best single line.
+     4. A decision model (OpenRouter, `typesafe/jev-1.16`) sees the best 160 and reorders them (about half a second, roughly $0.50 per 1,000 searches). Can be turned off.
+   - **Local model or OpenRouter**: the embedding model runs in llama.cpp's `llama-server` while enough graphics memory is free, otherwise the same model is used on OpenRouter. Vectors from both are interchangeable (cosine > 0.998), so they share one index. Steps 1 and 4 always use OpenRouter.
+   - **Settings** (Settings > External tools > Emote search): `/external/emoteSearch/openRouterKey`, `backend` (Automatic / Only the local model / Only OpenRouter), `minFreeVram` (MB, default 4096), `serverPath`, `modelPath`, `rerank`. Only in `settings.json`: `captionModel`, `decisionModel`.
+   - **Setting up the local model**: put a llama.cpp release into `llama/` and `Nemotron-3.5-Embed-1B-Q8_0.gguf` into `models/` below `%LOCALAPPDATA%/ChatterinoEmoteSearch` (Linux: `~/.local/share/ChatterinoEmoteSearch`), or enter other paths. Without them everything goes through OpenRouter.
+   - **Files Added**:
+     - `src/controllers/emotesearch/EmoteSearchImpl.hpp/.cpp` - Pure functions: prompt, requests and replies, pieces, ranking, name matches, choice of backend, picture rendering, index file format.
+     - `src/controllers/emotesearch/EmoteSearch.hpp/.cpp` - The controller (GUI thread only): index, queue for new emotes, searches.
+     - `src/controllers/emotesearch/LocalEmbedServer.hpp/.cpp` - Runs `llama-server`; `freeVramMb()` asks NVIDIA's NVML, loaded at runtime.
+     - `src/widgets/splits/EmoteSearchPopup.hpp/.cpp` - The popup.
+     - `tests/src/EmoteSearch.cpp` - Tests of the pure functions.
+   - **Files Modified**:
+     - `CMakeLists.txt`, `src/CMakeLists.txt`, `tests/CMakeLists.txt`, `my_build.ps1` - The option.
+     - `src/Application.hpp/.cpp` - Owns the controller, `getEmoteSearch()`.
+     - `src/controllers/completion/sources/EmoteSource.hpp/.cpp` - `channelEmotes(channel)`, split out of `initializeFromChannel`.
+     - `src/controllers/hotkeys/ActionNames.hpp`, `HotkeyController.cpp`, `src/widgets/splits/SplitInput.hpp/.cpp` - Action `openEmoteSearch`.
+     - `src/singletons/Settings.hpp`, `src/widgets/settingspages/ExternalToolsPage.cpp`, `SettingWidget.cpp`, `src/common/QLogging.hpp/.cpp` - Settings, section, log category `chatterino.emotesearch`.
+     - `src/widgets/Window.cpp` - Quitting while a popup had the focus could crash: the main window was activated after the window manager was gone.
+   - **Behavior Notes**:
+     - Embedding the pictures directly was tried first (four models) and ranked the "both fingers pointing in" emotes in the hundreds. Descriptions are what made it work.
+     - Emotes are described when the popup is first opened in a channel, about 15 to 20 per second, in the background. Results get better while that runs. The index is `Misc/emote-search/index.bin`, keyed by picture URL, so emotes shared by channels are only described once. Raise `INDEX_VERSION` when the prompt, the pieces or the embedding model change; an index of another version is kept as `.bak`.
+     - Up to 8 emotes whose name contains the text come first. That's the only way to find an emote whose picture doesn't show what is searched for.
+     - The model needs the prefixes `query: ` and `passage: `; without them matches are close to random.
+     - `llama-server` listens on 127.0.0.1 with a random port and password, gets `--offline`, is stopped after 2 minutes without use or when less than 1,024 MB of graphics memory are free, and is in a Windows job object, so it can't outlive Chatterino. It uses about 2.3 GB. After failing twice it stays off until a restart.
+     - While the local model loads (3 to 7 seconds), searches go to OpenRouter in Automatic mode.
+     - Large replies as JSON number lists over non-persistent connections made `llama-server` drop the connection. Batches of at most 64 texts, base64 and keep-alive avoid that.
+     - Antivirus programs may flag `llama-server.exe` (unsigned). The search then falls back to OpenRouter.
+     - A wrong key, missing credits or a used-up limit stops adding emotes and is shown in the popup; it's tried again the next time the popup opens.
