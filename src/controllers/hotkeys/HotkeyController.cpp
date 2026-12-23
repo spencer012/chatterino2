@@ -511,6 +511,12 @@ void HotkeyController::addDefaults(std::set<QString> &addedHotkeys)
         this->tryAddDefault(addedHotkeys, HotkeyCategory::SplitInput,
                             QKeySequence("Ctrl+D"), "toggleCrowdCopy",
                             std::vector<QString>(), "toggle crowd copy");
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+        this->tryAddDefault(addedHotkeys, HotkeyCategory::SplitInput,
+                            QKeySequence("Ctrl+Shift+E"), "openEmoteSearch",
+                            std::vector<QString>(),
+                            "find an emote by describing it");
+#endif
     }
 
     // window

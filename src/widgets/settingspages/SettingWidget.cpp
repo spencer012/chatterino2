@@ -258,6 +258,10 @@ template SettingWidget *SettingWidget::dropdown<StreamLinkPreferredQuality>(
     EnumStringSetting<StreamLinkPreferredQuality> &setting);
 template SettingWidget *SettingWidget::dropdown<StreamPlayerBackend>(
     const QString &label, EnumStringSetting<StreamPlayerBackend> &setting);
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+template SettingWidget *SettingWidget::dropdown<EmoteSearchBackend>(
+    const QString &label, EnumStringSetting<EmoteSearchBackend> &setting);
+#endif
 template SettingWidget *SettingWidget::dropdown<TwitchPipeQuality>(
     const QString &label, EnumStringSetting<TwitchPipeQuality> &setting);
 template SettingWidget *SettingWidget::dropdown<ChatSendProtocol>(

@@ -1153,6 +1153,20 @@ if (CHATTERINO_SPELLCHECK)
     target_link_libraries(${LIBRARY_PROJECT} PUBLIC hunspell::hunspell)
 endif()
 
+if (CHATTERINO_EMOTE_SEARCH)
+    target_sources(${LIBRARY_PROJECT} PRIVATE
+        controllers/emotesearch/EmoteSearch.cpp
+        controllers/emotesearch/EmoteSearch.hpp
+        controllers/emotesearch/EmoteSearchImpl.cpp
+        controllers/emotesearch/EmoteSearchImpl.hpp
+        controllers/emotesearch/LocalEmbedServer.cpp
+        controllers/emotesearch/LocalEmbedServer.hpp
+        widgets/splits/EmoteSearchPopup.cpp
+        widgets/splits/EmoteSearchPopup.hpp
+    )
+    target_compile_definitions(${LIBRARY_PROJECT} PUBLIC CHATTERINO_WITH_EMOTE_SEARCH)
+endif()
+
 if (CHATTERINO_ALLOW_PRIVATE_QT_API)
     target_link_libraries(${LIBRARY_PROJECT} PUBLIC Qt${MAJOR_QT_VERSION}::GuiPrivate)
     target_compile_definitions(${LIBRARY_PROJECT} PUBLIC

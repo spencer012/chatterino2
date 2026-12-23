@@ -106,6 +106,15 @@ enum class TwitchPipeQuality : std::uint8_t {
     Custom,
 };
 
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+enum class EmoteSearchBackend : std::uint8_t {
+    /// The local model while there's enough free graphics memory
+    Auto,
+    Local,
+    OpenRouter,
+};
+#endif
+
 enum class TabStyle : std::uint8_t {
     Normal,
     Compact,
@@ -669,6 +678,32 @@ public:
     /// Bearer token MCP clients have to send. Generated when the server is first enabled.
     QStringSetting mcpServerToken = {"/external/mcp/token", ""};
     BoolSetting mcpServerAllowChanges = {"/external/mcp/allowChanges", true};
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+
+    QStringSetting emoteSearchOpenRouterKey = {
+        "/external/emoteSearch/openRouterKey", ""};
+    EnumStringSetting<EmoteSearchBackend> emoteSearchBackend = {
+        "/external/emoteSearch/backend",
+        EmoteSearchBackend::Auto,
+    };
+    /// In MB
+    IntSetting emoteSearchMinFreeVram = {"/external/emoteSearch/minFreeVram",
+                                         4096};
+    /// Empty for the default place, see EmoteSearch::defaultServerPath
+    QStringSetting emoteSearchServerPath = {"/external/emoteSearch/serverPath",
+                                            ""};
+    QStringSetting emoteSearchModelPath = {"/external/emoteSearch/modelPath",
+                                           ""};
+    BoolSetting emoteSearchRerank = {"/external/emoteSearch/rerank", true};
+    QStringSetting emoteSearchCaptionModel = {
+        "/external/emoteSearch/captionModel",
+        "deepseek/deepseek-v4.1-flash-1214",
+    };
+    QStringSetting emoteSearchDecisionModel = {
+        "/external/emoteSearch/decisionModel",
+        "typesafe/jev-1.16",
+    };
+#endif
 
     // Custom URI Scheme
     QStringSetting customURIScheme = {"/external/urischeme"};
@@ -975,3 +1010,27 @@ constexpr magic_enum::customize::customize_t
             return default_tag;
     }
 }
+
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+template <>
+constexpr magic_enum::customize::customize_t
+    magic_enum::customize::enum_name<chatterino::EmoteSearchBackend>(
+        chatterino::EmoteSearchBackend value) noexcept
+{
+    using chatterino::EmoteSearchBackend;
+    switch (value)
+    {
+        case EmoteSearchBackend::Auto:
+            return "Automatic";
+
+        case EmoteSearchBackend::Local:
+            return "Only the local model";
+
+        case EmoteSearchBackend::OpenRouter:
+            return "Only OpenRouter";
+
+        default:
+            return default_tag;
+    }
+}
+#endif

@@ -90,7 +90,7 @@ void EmoteSource::addToStringList(QStringList &list, size_t maxCount,
     });
 }
 
-void EmoteSource::initializeFromChannel(const Channel *channel)
+std::vector<EmoteItem> channelEmotes(const Channel *channel)
 {
     auto *app = getApp();
 
@@ -138,9 +138,13 @@ void EmoteSource::initializeFromChannel(const Channel *channel)
         }
     }
 
-    addEmojis(emotes, app->getEmotes()->getEmojis()->getEmojis());
+    return emotes;
+}
 
-    this->items_ = std::move(emotes);
+void EmoteSource::initializeFromChannel(const Channel *channel)
+{
+    this->items_ = channelEmotes(channel);
+    addEmojis(this->items_, getApp()->getEmotes()->getEmojis()->getEmojis());
 }
 
 const std::vector<EmoteItem> &EmoteSource::output() const

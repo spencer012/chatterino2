@@ -71,6 +71,11 @@ class SpellChecker;
 class ChatHistoryManager;
 class ChannelPointsController;
 class ReplayController;
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+namespace emotesearch {
+class EmoteSearch;
+}  // namespace emotesearch
+#endif
 
 class IApplication
 {
@@ -130,6 +135,13 @@ public:
     virtual ChatHistoryManager *getChatHistoryManager() = 0;
     virtual ChannelPointsController *getChannelPoints() = 0;
     virtual ReplayController *getReplay() = 0;
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+    /// Might return `nullptr`
+    virtual emotesearch::EmoteSearch *getEmoteSearch()
+    {
+        return nullptr;
+    }
+#endif
 };
 
 class Application : public IApplication
@@ -266,12 +278,18 @@ public:
     ChatHistoryManager *getChatHistoryManager() override;
     ChannelPointsController *getChannelPoints() override;
     ReplayController *getReplay() override;
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+    emotesearch::EmoteSearch *getEmoteSearch() override;
+#endif
 
 private:
     void initNm(const Modes &modes, const Paths &paths);
 
     std::unique_ptr<NativeMessagingServer> nmServer;
     std::unique_ptr<mcp::McpServer> mcpServer;
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+    std::unique_ptr<emotesearch::EmoteSearch> emoteSearch;
+#endif
     Updates &updates;
 
     bool initialized{false};

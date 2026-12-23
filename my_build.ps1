@@ -114,7 +114,7 @@ function Get-RunExeProcesses {
 $commands = @()
 
 if ($Configure) {
-    $commands += "cmake -G""NMake Makefiles"" -DCMAKE_BUILD_TYPE=$BuildType -DCHATTERINO_SPELLCHECK=On -DCMAKE_TOOLCHAIN_FILE=""conan_toolchain.cmake"" -DCMAKE_PREFIX_PATH=""$qtPrefix"" .."
+    $commands += "cmake -G""NMake Makefiles"" -DCMAKE_BUILD_TYPE=$BuildType -DCHATTERINO_SPELLCHECK=On -DCHATTERINO_EMOTE_SEARCH=On -DCMAKE_TOOLCHAIN_FILE=""conan_toolchain.cmake"" -DCMAKE_PREFIX_PATH=""$qtPrefix"" .."
 }
 
 if ($Clean) {

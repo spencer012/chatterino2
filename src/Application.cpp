@@ -36,6 +36,9 @@
 #    include "controllers/plugins/PluginController.hpp"
 #endif
 #include "controllers/emotes/EmoteController.hpp"
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+#    include "controllers/emotesearch/EmoteSearch.hpp"
+#endif
 #include "controllers/sound/MiniaudioBackend.hpp"
 #include "controllers/sound/NullBackend.hpp"
 #include "controllers/twitch/LiveController.hpp"
@@ -304,6 +307,10 @@ void Application::initialize(Settings &settings, const Paths &paths)
     if (!this->args_.isFramelessEmbed)
     {
         this->mcpServer = std::make_unique<mcp::McpServer>(settings);
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+        this->emoteSearch =
+            std::make_unique<emotesearch::EmoteSearch>(settings, paths);
+#endif
     }
 
     this->initialized = true;
@@ -635,6 +642,13 @@ ReplayController *Application::getReplay()
     return this->replay.get();
 }
 
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+emotesearch::EmoteSearch *Application::getEmoteSearch()
+{
+    return this->emoteSearch.get();
+}
+#endif
+
 void Application::aboutToQuit()
 {
     ABOUT_TO_QUIT.store(true);
@@ -654,6 +668,9 @@ void Application::aboutToQuit()
 void Application::stop()
 {
     this->mcpServer.reset();
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+    this->emoteSearch.reset();
+#endif
 #ifdef CHATTERINO_HAVE_PLUGINS
     this->plugins.reset();
 #endif

@@ -210,6 +210,9 @@ protected:
     bool suppressCompletionPopupUntilUserInput_{false};
 
     void openMessageHistory();
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+    void openEmoteSearch();
+#endif
     void exitHistorySearch(bool restoreText);
     void updateHistoryPopup();
     void hideHistoryPopup();

@@ -33,6 +33,9 @@
 #include "widgets/helper/ResizingTextEdit.hpp"
 #include "widgets/Notebook.hpp"
 #include "widgets/Scrollbar.hpp"
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+#    include "widgets/splits/EmoteSearchPopup.hpp"
+#endif
 #include "widgets/splits/InputCompletionPopup.hpp"
 #include "widgets/splits/InputHighlighter.hpp"
 #include "widgets/splits/MessageHistoryPopup.hpp"
@@ -1072,6 +1075,14 @@ void SplitInput::addShortcuts()
              }
              return "";
          }},
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+        {"openEmoteSearch",
+         [this](const std::vector<QString> &arguments) -> QString {
+             (void)arguments;
+             this->openEmoteSearch();
+             return "";
+         }},
+#endif
         {"toggleCrowdCopy",
          [this](const std::vector<QString> &arguments) -> QString {
              (void)arguments;
@@ -1436,6 +1447,38 @@ void SplitInput::hideCompletionPopup()
         popup->hide();
     }
 }
+
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+void SplitInput::openEmoteSearch()
+{
+    auto *search = getApp()->getEmoteSearch();
+    if (search == nullptr)
+    {
+        return;
+    }
+
+    // Closes and deletes itself when something else gets the focus
+    auto *popup = new EmoteSearchPopup(
+        *search, this->split_->getChannel(),
+        [that = QPointer(this)](const QString &name) {
+            if (!that)
+            {
+                return;
+            }
+            const auto position = that->ui_.textEdit->textCursor().position();
+            const auto before = that->getInputText().left(position);
+            const bool needsSpace =
+                !before.isEmpty() && !before.back().isSpace();
+            that->insertText((needsSpace ? u" "_s : QString()) + name + u' ');
+            that->ui_.textEdit->activateWindow();
+            that->giveFocus(Qt::PopupFocusReason);
+        },
+        this);
+    popup->move(this->mapToGlobal(QPoint{0, 0}) - QPoint(0, popup->height()));
+    popup->show();
+    popup->activateWindow();
+}
+#endif
 
 void SplitInput::openMessageHistory()
 {

@@ -32,6 +32,10 @@ struct EmoteItem {
     bool isEmoji{};
 };
 
+/// @brief Collects the emotes the current user can use in a channel, without
+/// emojis
+std::vector<EmoteItem> channelEmotes(const Channel *channel);
+
 class EmoteSource : public Source
 {
 public:

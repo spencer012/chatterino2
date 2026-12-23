@@ -4,6 +4,9 @@
 
 #include "widgets/settingspages/ExternalToolsPage.hpp"
 
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+#    include "controllers/emotesearch/EmoteSearch.hpp"
+#endif
 #include "controllers/mcp/McpServer.hpp"
 #include "controllers/spellcheck/SpellChecker.hpp"
 #include "singletons/Paths.hpp"
@@ -370,6 +373,58 @@ void ExternalToolsPage::initLayout(GeneralPageView &layout)
         buttonLayout->addStretch();
         layout.addLayout(buttonLayout);
     }
+
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+    {
+        layout.addTitle("Emote search");
+
+        layout.addDescription(
+            "Finds emotes by what they look like, for example \"both fingers "
+            "pointing in\". Open it from a chat input with Ctrl+Shift+E (can "
+            "be changed under Hotkeys). The first time it's opened in a "
+            "channel, an AI model on OpenRouter describes the channel's emotes "
+            "with your key. That costs roughly $0.10 per 1,000 emotes, once "
+            "per emote. Emote pictures, their names and what you search for "
+            "are sent to OpenRouter.");
+
+        auto *form = new QFormLayout;
+        layout.addLayout(form);
+        SettingWidget::secretLineEdit("OpenRouter API key",
+                                      s.emoteSearchOpenRouterKey, "sk-or-...")
+            ->addTo(layout, form);
+        SettingWidget::dropdown("Match searches with", s.emoteSearchBackend)
+            ->setTooltip(
+                "Automatic uses the local model while enough graphics memory "
+                "is free, and OpenRouter otherwise. Describing new emotes and "
+                "refining the results always use OpenRouter.")
+            ->addTo(layout, form);
+        SettingWidget::intInput("Free graphics memory for the local model",
+                                s.emoteSearchMinFreeVram,
+                                {.min = 1024,
+                                 .max = 131072,
+                                 .singleStep = 512,
+                                 .suffix = " MB"})
+            ->setTooltip("With less than this free, Automatic uses OpenRouter. "
+                         "The local model needs about 2,300 MB and is unloaded "
+                         "after two minutes, or when less than 1,024 MB are "
+                         "left. Needs an NVIDIA card.")
+            ->addTo(layout, form);
+        SettingWidget::lineEdit("llama-server program", s.emoteSearchServerPath,
+                                emotesearch::EmoteSearch::defaultServerPath())
+            ->addTo(layout, form);
+        SettingWidget::lineEdit("Local model file", s.emoteSearchModelPath,
+                                emotesearch::EmoteSearch::defaultModelPath())
+            ->addTo(layout, form);
+
+        SettingWidget::checkbox("Refine the results with a decision model",
+                                s.emoteSearchRerank)
+            ->setTooltip("Sends the best matches to a second model on "
+                         "OpenRouter that picks the emote you described. Takes "
+                         "about half a second and costs roughly $0.50 per "
+                         "1,000 searches.")
+            ->addTo(layout);
+    }
+#endif
 
     {
         layout.addTitle("MCP server");

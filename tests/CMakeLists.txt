@@ -97,6 +97,10 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/lib/LegacyFilter.hpp
     )
 
+if(CHATTERINO_EMOTE_SEARCH)
+    list(APPEND test_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/EmoteSearch.cpp)
+endif()
+
 add_executable(${PROJECT_NAME} ${test_SOURCES})
 
 if(CHATTERINO_SANITIZER_SUPPORT)
