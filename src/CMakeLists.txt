@@ -1167,6 +1167,17 @@ if (CHATTERINO_EMOTE_SEARCH)
     target_compile_definitions(${LIBRARY_PROJECT} PUBLIC CHATTERINO_WITH_EMOTE_SEARCH)
 endif()
 
+# Changes with the option. Otherwise moc wouldn't run for the files above when it
+# is turned on in an existing build directory: it only reruns if a listed file
+# changed.
+file(CONFIGURE
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/EmoteSearchOption.hpp"
+    CONTENT "// CHATTERINO_EMOTE_SEARCH: @CHATTERINO_EMOTE_SEARCH@\n#pragma once\n"
+    @ONLY
+)
+target_sources(${LIBRARY_PROJECT} PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}/EmoteSearchOption.hpp")
+
 if (CHATTERINO_ALLOW_PRIVATE_QT_API)
     target_link_libraries(${LIBRARY_PROJECT} PUBLIC Qt${MAJOR_QT_VERSION}::GuiPrivate)
     target_compile_definitions(${LIBRARY_PROJECT} PUBLIC
