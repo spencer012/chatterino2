@@ -38,6 +38,10 @@ public:
     explicit ChannelPointsController(QObject *parent = nullptr);
     ~ChannelPointsController() override;
 
+    /// Loads and checks the stored sign-in and follows account changes. Runs at
+    /// startup, so the sign-in is ready before anything needs it. The other
+    /// functions do it on first use otherwise.
+    void initialize();
     void stop();
 
     ChannelPointsAuth *auth();
@@ -72,11 +76,11 @@ public:
     /// failure.
     using ActionCallback = std::function<void(bool ok, const QString &message)>;
 
-    [[nodiscard]] bool isSignedIn();
-    /// Votes for a poll choice (the free vote).
+    /// Votes for a poll choice (the free vote). Needs the sign-in, see
+    /// TwitchSignInDialog::run().
     void voteInPoll(const QString &channelLogin, const QString &pollId,
                     const QString &choiceId, ActionCallback callback);
-    /// Predicts `points` channel points on an outcome.
+    /// Predicts `points` channel points on an outcome. Needs the sign-in too.
     void makePrediction(const QString &channelLogin, const QString &eventId,
                         const QString &outcomeId, std::int64_t points,
                         ActionCallback callback);
@@ -134,7 +138,6 @@ private:
         bool unauthorized = false;
     };
 
-    void ensureInitialized();
     void updateChatterinoUser();
     void handleAuthChanged();
     void handleHermesConnected(bool connected);

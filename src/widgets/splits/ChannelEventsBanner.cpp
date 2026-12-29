@@ -10,6 +10,7 @@
 #include "providers/twitch/TwitchChannel.hpp"
 #include "singletons/Theme.hpp"
 #include "util/WidgetHelpers.hpp"
+#include "widgets/dialogs/TwitchSignIn.hpp"
 #include "widgets/splits/ChannelPointsFormat.hpp"
 #include "widgets/splits/PredictionDialog.hpp"
 #include "widgets/splits/Split.hpp"
@@ -452,7 +453,6 @@ void resizeRows(std::vector<ShareRow *> &rows, EventBar *bar, size_t count,
 
 ChannelEventsBanner::ChannelEventsBanner(Split *split)
     : BaseWidget(split)
-    , split_(split)
     , hypeTrainBar_(new EventBar(this))
     , pollBar_(new EventBar(this))
     , predictionBar_(new EventBar(this))
@@ -871,42 +871,29 @@ void ChannelEventsBanner::toggleExpanded(const QString &eventId,
     this->refresh();
 }
 
-bool ChannelEventsBanner::ensureSignedIn(const QString &action)
-{
-    auto *channelPoints = getApp()->getChannelPoints();
-    if (channelPoints == nullptr)
-    {
-        return false;
-    }
-    if (channelPoints->isSignedIn())
-    {
-        return true;
-    }
-
-    const auto answer = QMessageBox::question(
-        this, u"Sign in needed"_s,
-        QStringLiteral("To %1, Chatterino uses its channel points sign-in, "
-                       "which isn't set up for this account yet.\n\n"
-                       "Open channel points to sign in?")
-            .arg(action),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-    if (answer == QMessageBox::Yes && this->split_ != nullptr)
-    {
-        this->split_->openChannelPointsPopup();
-    }
-    return false;
-}
-
 void ChannelEventsBanner::vote(const QString &choiceId)
 {
-    if (this->channel_ == nullptr)
+    if (this->channel_ == nullptr || !this->channel_->channelEvents().poll())
     {
         return;
     }
 
-    const auto findChoice = [this, &choiceId]() -> const PollChoice * {
+    const auto pollId = this->channel_->channelEvents().poll()->id;
+    TwitchSignInDialog::run(this, [this, pollId, choiceId] {
+        this->confirmVote(pollId, choiceId);
+    });
+}
+
+void ChannelEventsBanner::confirmVote(const QString &pollId,
+                                      const QString &choiceId)
+{
+    const auto findChoice = [this, &pollId, &choiceId]() -> const PollChoice * {
+        if (this->channel_ == nullptr)
+        {
+            return nullptr;
+        }
         const auto &poll = this->channel_->channelEvents().poll();
-        if (!poll || !poll->isActive())
+        if (!poll || poll->id != pollId || !poll->isActive())
         {
             return nullptr;
         }
@@ -921,12 +908,11 @@ void ChannelEventsBanner::vote(const QString &choiceId)
     };
 
     const auto *choice = findChoice();
-    if (choice == nullptr || !this->ensureSignedIn(u"vote in polls"_s))
+    if (choice == nullptr)
     {
         return;
     }
 
-    const auto pollId = this->channel_->channelEvents().poll()->id;
     const auto pollTitle = this->channel_->channelEvents().poll()->title;
     const auto choiceTitle = choice->title;
 
@@ -936,9 +922,7 @@ void ChannelEventsBanner::vote(const QString &choiceId)
             .arg(choiceTitle, pollTitle),
         QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
     // The poll may have changed while the question was open.
-    if (answer != QMessageBox::Yes || this->channel_ == nullptr ||
-        findChoice() == nullptr ||
-        this->channel_->channelEvents().poll()->id != pollId)
+    if (answer != QMessageBox::Yes || findChoice() == nullptr)
     {
         return;
     }
@@ -975,15 +959,32 @@ void ChannelEventsBanner::predict(const QString &outcomeId)
         return;
     }
     const auto &prediction = this->channel_->channelEvents().prediction();
-    if (!prediction || !prediction->isOpen() ||
-        prediction->findOutcome(outcomeId) == nullptr ||
-        !this->ensureSignedIn(u"make predictions"_s))
+    if (!prediction)
+    {
+        return;
+    }
+
+    TwitchSignInDialog::run(this, [this, eventId = prediction->id, outcomeId] {
+        this->openPredictionDialog(eventId, outcomeId);
+    });
+}
+
+void ChannelEventsBanner::openPredictionDialog(const QString &eventId,
+                                               const QString &outcomeId)
+{
+    if (this->channel_ == nullptr)
+    {
+        return;
+    }
+    const auto &prediction = this->channel_->channelEvents().prediction();
+    if (!prediction || prediction->id != eventId || !prediction->isOpen() ||
+        prediction->findOutcome(outcomeId) == nullptr)
     {
         return;
     }
 
     auto *dialog = new PredictionDialog(this->channel_->weakFromThis(),
-                                        prediction->id, outcomeId, this);
+                                        eventId, outcomeId, this);
     widgets::showAndMoveWindowTo(dialog, QCursor::pos(),
                                  widgets::BoundsChecking::CursorPosition);
 }

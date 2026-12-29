@@ -315,8 +315,8 @@ void ChannelPointsAuth::validate()
                 this->justRefreshed_ = false;
                 this->clearStored();
                 this->setState(ChannelPointsAuthState::SignedOut,
-                               QStringLiteral("Your channel points sign-in "
-                                              "expired. Please connect again."));
+                               QStringLiteral("Your Twitch sign-in expired. "
+                                              "Please connect again."));
                 return;
             }
             this->refreshToken();
@@ -370,7 +370,7 @@ void ChannelPointsAuth::refreshToken()
     {
         this->clearStored();
         this->setState(ChannelPointsAuthState::SignedOut,
-                       QStringLiteral("Your channel points sign-in expired. "
+                       QStringLiteral("Your Twitch sign-in expired. "
                                       "Please connect again."));
         return;
     }
@@ -397,7 +397,7 @@ void ChannelPointsAuth::refreshToken()
                            .arg(response.message));
             this->clearStored();
             this->setState(ChannelPointsAuthState::SignedOut,
-                           QStringLiteral("Your channel points sign-in expired. "
+                           QStringLiteral("Your Twitch sign-in expired. "
                                           "Please connect again."));
             return;
         }

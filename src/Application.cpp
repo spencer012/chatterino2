@@ -261,6 +261,11 @@ void Application::initialize(Settings &settings, const Paths &paths)
     // Load live status
     this->notifications->initialize();
 
+    if (!this->args_.isAnyEmbed())
+    {
+        this->channelPoints->initialize();
+    }
+
     // XXX: Loading Twitch badges after Helix has been initialized, which only happens after
     // the AccountController initialize has been called
     this->twitchBadges->loadTwitchBadges();

@@ -123,11 +123,11 @@ void ChannelPointsController::stop()
 
 ChannelPointsAuth *ChannelPointsController::auth()
 {
-    this->ensureInitialized();
+    this->initialize();
     return this->auth_.get();
 }
 
-void ChannelPointsController::ensureInitialized()
+void ChannelPointsController::initialize()
 {
     if (this->initialized_)
     {
@@ -158,7 +158,7 @@ void ChannelPointsController::updateChatterinoUser()
 
 void ChannelPointsController::watchChannel(const QString &channelLogin)
 {
-    this->ensureInitialized();
+    this->initialize();
     const auto login = normalizeLogin(channelLogin);
     if (login.isEmpty())
     {
@@ -196,14 +196,14 @@ void ChannelPointsController::unwatchChannel(const QString &channelLogin)
 
 void ChannelPointsController::refreshChannel(const QString &channelLogin)
 {
-    this->ensureInitialized();
+    this->initialize();
     this->loadChannel(normalizeLogin(channelLogin));
 }
 
 ChannelPointsViewState ChannelPointsController::getViewState(
     const QString &channelLogin)
 {
-    this->ensureInitialized();
+    this->initialize();
     const auto login = normalizeLogin(channelLogin);
 
     ChannelPointsViewState out{
@@ -765,23 +765,17 @@ void ChannelPointsController::postGql(
         .execute();
 }
 
-bool ChannelPointsController::isSignedIn()
-{
-    this->ensureInitialized();
-    return !this->auth_->token().isEmpty();
-}
-
 void ChannelPointsController::voteInPoll(const QString &channelLogin,
                                          const QString &pollId,
                                          const QString &choiceId,
                                          ActionCallback callback)
 {
-    this->ensureInitialized();
+    this->initialize();
     const auto login = normalizeLogin(channelLogin);
     const auto userId = this->auth_->userId();
     if (this->auth_->token().isEmpty() || userId.isEmpty())
     {
-        callback(false, QStringLiteral("Sign in to channel points first."));
+        callback(false, QStringLiteral("You need to connect to Twitch first."));
         return;
     }
 
@@ -840,11 +834,11 @@ void ChannelPointsController::makePrediction(const QString &channelLogin,
                                              std::int64_t points,
                                              ActionCallback callback)
 {
-    this->ensureInitialized();
+    this->initialize();
     const auto login = normalizeLogin(channelLogin);
     if (this->auth_->token().isEmpty())
     {
-        callback(false, QStringLiteral("Sign in to channel points first."));
+        callback(false, QStringLiteral("You need to connect to Twitch first."));
         return;
     }
     if (points <= 0 || points > channelevents::MAX_PREDICTION_POINTS)

@@ -842,6 +842,8 @@ set(SOURCE_FILES
         widgets/dialogs/CacheDiagnosticsDialog.cpp
         widgets/dialogs/CacheDiagnosticsDialog.hpp
         widgets/dialogs/SettingsDialog.hpp
+        widgets/dialogs/TwitchSignIn.cpp
+        widgets/dialogs/TwitchSignIn.hpp
         widgets/dialogs/UpdateDialog.cpp
         widgets/dialogs/UpdateDialog.hpp
         widgets/dialogs/UserInfoPopup.cpp

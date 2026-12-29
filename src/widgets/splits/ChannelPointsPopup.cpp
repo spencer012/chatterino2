@@ -10,8 +10,8 @@
 #include "controllers/channelpoints/ChannelPointsLog.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "singletons/Settings.hpp"
-#include "util/Clipboard.hpp"
 #include "util/WidgetHelpers.hpp"
+#include "widgets/dialogs/TwitchSignIn.hpp"
 #include "widgets/splits/ChannelPointsConfirmDialog.hpp"
 #include "widgets/splits/ChannelPointsFormat.hpp"
 #include "widgets/splits/Split.hpp"
@@ -400,7 +400,7 @@ ChannelPointsPopup::ChannelPointsPopup(Split *split, QWidget *parent)
     root->addWidget(this->banner_);
 
     this->stack_ = new QStackedWidget(this);
-    this->connectPage_ = this->buildConnectPage();
+    this->connectPage_ = new TwitchSignInWidget(this);
     this->messagePage_ = this->buildMessagePage();
     this->listPage_ = this->buildListPage();
     this->stack_->addWidget(this->connectPage_);
@@ -547,95 +547,6 @@ void ChannelPointsPopup::buildHeader(QVBoxLayout *root)
                      });
 }
 
-QWidget *ChannelPointsPopup::buildConnectPage()
-{
-    auto *page = new QWidget(this);
-    auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(24, 24, 24, 24);
-    layout->setSpacing(10);
-    layout->addStretch(1);
-
-    this->connectTitle_ = new QLabel(page);
-    auto titleFont = this->connectTitle_->font();
-    titleFont.setBold(true);
-    titleFont.setPointSizeF(titleFont.pointSizeF() * 1.15);
-    this->connectTitle_->setFont(titleFont);
-    this->connectTitle_->setAlignment(Qt::AlignCenter);
-    this->connectTitle_->setWordWrap(true);
-    layout->addWidget(this->connectTitle_);
-
-    this->connectText_ = new QLabel(page);
-    this->connectText_->setAlignment(Qt::AlignCenter);
-    this->connectText_->setWordWrap(true);
-    layout->addWidget(this->connectText_);
-
-    this->codeLabel_ = new QLabel(page);
-    auto codeFont = QFont("Consolas");
-    codeFont.setStyleHint(QFont::Monospace);
-    codeFont.setPointSizeF(this->font().pointSizeF() * 2.2);
-    codeFont.setBold(true);
-    codeFont.setLetterSpacing(QFont::AbsoluteSpacing, 4);
-    this->codeLabel_->setFont(codeFont);
-    this->codeLabel_->setAlignment(Qt::AlignCenter);
-    this->codeLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    this->codeLabel_->setContentsMargins(0, 8, 0, 8);
-    layout->addWidget(this->codeLabel_);
-
-    auto *codeButtons = new QHBoxLayout;
-    codeButtons->setSpacing(8);
-    codeButtons->addStretch(1);
-    this->copyCodeButton_ = new QPushButton("Copy code", page);
-    this->openActivateButton_ = new QPushButton("Open twitch.tv/activate", page);
-    this->openActivateButton_->setDefault(true);
-    codeButtons->addWidget(this->copyCodeButton_);
-    codeButtons->addWidget(this->openActivateButton_);
-    codeButtons->addStretch(1);
-    layout->addLayout(codeButtons);
-
-    this->codeHint_ = new QLabel(page);
-    this->codeHint_->setAlignment(Qt::AlignCenter);
-    this->codeHint_->setWordWrap(true);
-    layout->addWidget(this->codeHint_);
-
-    auto *mainButtons = new QHBoxLayout;
-    mainButtons->addStretch(1);
-    this->connectButton_ = new QPushButton("Connect to Twitch", page);
-    this->connectButton_->setMinimumWidth(160);
-    this->cancelLoginButton_ = new QPushButton("Cancel", page);
-    mainButtons->addWidget(this->connectButton_);
-    mainButtons->addWidget(this->cancelLoginButton_);
-    mainButtons->addStretch(1);
-    layout->addLayout(mainButtons);
-
-    layout->addStretch(2);
-
-    QObject::connect(this->connectButton_, &QPushButton::clicked, this, [] {
-        getApp()->getChannelPoints()->auth()->startLogin();
-    });
-    QObject::connect(this->cancelLoginButton_, &QPushButton::clicked, this,
-                     [] {
-                         getApp()->getChannelPoints()->auth()->cancelLogin();
-                     });
-    QObject::connect(this->copyCodeButton_, &QPushButton::clicked, this,
-                     [this] {
-                         crossPlatformCopy(this->codeLabel_->text());
-                         this->copyCodeButton_->setText("Copied");
-                         QTimer::singleShot(1500, this->copyCodeButton_,
-                                            [button = this->copyCodeButton_] {
-                                                button->setText("Copy code");
-                                            });
-                     });
-    QObject::connect(this->openActivateButton_, &QPushButton::clicked, this,
-                     [this] {
-                         QDesktopServices::openUrl(QUrl(
-                             this->verificationUri_.isEmpty()
-                                 ? QStringLiteral("https://www.twitch.tv/activate")
-                                 : this->verificationUri_));
-                     });
-
-    return page;
-}
-
 QWidget *ChannelPointsPopup::buildMessagePage()
 {
     auto *page = new QWidget(this);
@@ -756,9 +667,6 @@ void ChannelPointsPopup::themeChangedEvent()
     this->unavailableHeader_->setStyleSheet(headerCss);
     this->noMatchesLabel_->setStyleSheet(headerCss);
     this->updatedLabel_->setStyleSheet(headerCss);
-    this->codeHint_->setStyleSheet(headerCss);
-    this->connectText_->setStyleSheet(
-        QStringLiteral("color: %1").arg(colorCss(dimmed(text, 200))));
     this->scrollArea_->widget()->setStyleSheet(
         QStringLiteral("QFrame#cpRow:hover { background: %1; }")
             .arg(colorCss(dimmed(text, 18))));
@@ -793,12 +701,11 @@ void ChannelPointsPopup::refresh()
     QString bannerText;
     if (showConnect)
     {
-        this->refreshConnectPage(state);
         this->stack_->setCurrentWidget(this->connectPage_);
     }
     else if (authState == ChannelPointsAuthState::Validating && !state.loaded)
     {
-        this->messageLabel_->setText("Checking your channel points sign-in…");
+        this->messageLabel_->setText("Checking your Twitch sign-in…");
         this->retryButton_->hide();
         this->stack_->setCurrentWidget(this->messagePage_);
     }
@@ -874,72 +781,6 @@ void ChannelPointsPopup::refreshHeader(const ChannelPointsViewState &state)
     else
     {
         this->balanceLabel_->hide();
-    }
-}
-
-void ChannelPointsPopup::refreshConnectPage(const ChannelPointsViewState &state)
-{
-    const auto &auth = state.auth;
-    const bool awaiting =
-        auth.state == ChannelPointsAuthState::AwaitingActivation;
-
-    this->codeLabel_->setVisible(awaiting);
-    this->copyCodeButton_->setVisible(awaiting);
-    this->openActivateButton_->setVisible(awaiting);
-    this->codeHint_->setVisible(awaiting);
-    this->cancelLoginButton_->setVisible(
-        awaiting || auth.state == ChannelPointsAuthState::RequestingCode);
-    this->connectButton_->setVisible(auth.state ==
-                                     ChannelPointsAuthState::SignedOut);
-    this->connectButton_->setEnabled(true);
-
-    switch (auth.state)
-    {
-        case ChannelPointsAuthState::NoChatterinoAccount:
-            this->connectTitle_->setText("Not logged in");
-            this->connectText_->setText(
-                "Log in to Chatterino with your Twitch account to use channel "
-                "points.");
-            break;
-
-        case ChannelPointsAuthState::SignedOut: {
-            this->connectTitle_->setText("Connect channel points");
-            QString text =
-                "Redeeming rewards needs a separate sign-in through Twitch's "
-                "TV login. Chatterino's own login can't redeem rewards.";
-            if (!auth.error.isEmpty())
-            {
-                text = auth.error + "\n\n" + text;
-            }
-            this->connectText_->setText(text);
-        }
-        break;
-
-        case ChannelPointsAuthState::RequestingCode:
-            this->connectTitle_->setText("Connect channel points");
-            this->connectText_->setText("Getting a code from Twitch…");
-            break;
-
-        case ChannelPointsAuthState::AwaitingActivation: {
-            this->connectTitle_->setText("Enter this code on Twitch");
-            this->connectText_->setText(
-                "Open twitch.tv/activate, sign in as the account you use in "
-                "Chatterino and enter:");
-            this->codeLabel_->setText(auth.userCode);
-            this->verificationUri_ = auth.verificationUri;
-            QString hint =
-                QStringLiteral("Waiting for you to confirm on Twitch…");
-            if (auth.codeExpiresAt.isValid())
-            {
-                hint += QStringLiteral(" Code expires in %1.")
-                            .arg(fmt::timeUntil(auth.codeExpiresAt));
-            }
-            this->codeHint_->setText(hint);
-        }
-        break;
-
-        default:
-            break;
     }
 }
 

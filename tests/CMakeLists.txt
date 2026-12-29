@@ -72,6 +72,7 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/ImageUploader.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/Image.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/TwitchChannel.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/TwitchSignIn.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/TwitchUserColor.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/FunctionRef.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/InputHighlighter.cpp

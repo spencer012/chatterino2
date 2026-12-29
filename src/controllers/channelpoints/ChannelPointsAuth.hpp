@@ -12,7 +12,8 @@
 
 namespace chatterino {
 
-/// Manages the token used for channel points.
+/// Manages the token used for channel points, poll votes and predictions.
+/// Widgets get it through TwitchSignInDialog::run().
 ///
 /// Chatterino's own login can't use Twitch's first-party APIs, so this signs
 /// in separately through the device code flow of the Twitch TV app

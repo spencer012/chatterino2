@@ -57,13 +57,11 @@ private:
                                   bool defaultExpanded) const;
     void toggleExpanded(const QString &eventId, bool defaultExpanded);
 
-    /// Makes sure we can act for the user. Offers to open the channel points
-    /// popup (where the sign-in lives) if not.
-    bool ensureSignedIn(const QString &action);
     void vote(const QString &choiceId);
+    void confirmVote(const QString &pollId, const QString &choiceId);
     void predict(const QString &outcomeId);
+    void openPredictionDialog(const QString &eventId, const QString &outcomeId);
 
-    Split *split_ = nullptr;
     TwitchChannel *channel_ = nullptr;
     pajlada::Signals::SignalHolder signalHolder_;
 

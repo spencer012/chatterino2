@@ -43,14 +43,12 @@ protected:
 
 private:
     void buildHeader(QVBoxLayout *root);
-    QWidget *buildConnectPage();
     QWidget *buildMessagePage();
     QWidget *buildListPage();
     void buildFooter(QVBoxLayout *root);
 
     void refresh();
     void refreshHeader(const ChannelPointsViewState &state);
-    void refreshConnectPage(const ChannelPointsViewState &state);
     void refreshList(const ChannelPointsViewState &state);
     void refreshFooter(const ChannelPointsViewState &state);
 
@@ -77,17 +75,6 @@ private:
     QWidget *connectPage_{};
     QWidget *messagePage_{};
     QWidget *listPage_{};
-
-    // Connect page
-    QLabel *connectTitle_{};
-    QLabel *connectText_{};
-    QLabel *codeLabel_{};
-    QLabel *codeHint_{};
-    QPushButton *connectButton_{};
-    QPushButton *copyCodeButton_{};
-    QPushButton *openActivateButton_{};
-    QPushButton *cancelLoginButton_{};
-    QString verificationUri_;
 
     // Message page (loading/empty/error)
     QLabel *messageLabel_{};
