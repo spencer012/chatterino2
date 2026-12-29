@@ -132,9 +132,9 @@ void appendTwitchGifOccurrence(QStringView gif,
 
 namespace chatterino {
 
-std::unordered_map<QString, QString> parseBadgeInfoTag(Communi::TagsRef tags)
+TwitchBadgeInfos parseBadgeInfoTag(Communi::TagsRef tags)
 {
-    std::unordered_map<QString, QString> infoMap;
+    TwitchBadgeInfos infoMap;
 
     auto infoIt = tags.get("badge-info");
     if (!infoIt)

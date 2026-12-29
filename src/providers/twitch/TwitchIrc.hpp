@@ -6,12 +6,12 @@
 
 #include "messages/Emote.hpp"
 #include "providers/twitch/TwitchBadge.hpp"
+#include "providers/twitch/TwitchBadgeInfos.hpp"
 
 #include <IrcTagsRef>
 #include <QString>
 #include <QVariantMap>
 
-#include <unordered_map>
 #include <variant>
 
 namespace chatterino {
@@ -50,7 +50,7 @@ struct TwitchSpecialOccurrence {
 ///
 /// @param tags The tags of the IRC message
 /// @returns A map of badge-names to their values
-std::unordered_map<QString, QString> parseBadgeInfoTag(Communi::TagsRef tags);
+TwitchBadgeInfos parseBadgeInfoTag(Communi::TagsRef tags);
 
 /// @brief Parses the badges from the specified tag of an IRC message
 ///

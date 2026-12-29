@@ -246,9 +246,22 @@ std::optional<EmotePtr> getTwitchBadge(const TwitchBadge &badge,
     return std::nullopt;
 }
 
+/// Gives back what was only needed while the message was being built. Channels
+/// can keep hundreds of thousands of messages, so this adds up.
+void releaseUnusedCapacity(Message &message)
+{
+    message.elements.shrink_to_fit();
+
+    // Squeezing a string that's shared would create another copy of it.
+    if (message.searchText.isDetached())
+    {
+        message.searchText.squeeze();
+    }
+}
+
 void appendBadges(MessageBuilder *builder,
                   const std::vector<TwitchBadge> &badges,
-                  const std::unordered_map<QString, QString> &badgeInfos,
+                  const TwitchBadgeInfos &badgeInfos,
                   const TwitchChannel *twitchChannel)
 {
     if (twitchChannel == nullptr)
@@ -2108,6 +2121,7 @@ std::pair<MessagePtrMut, HighlightAlert> MessageBuilder::makeIrcMessage(
     // with equal content of other messages. Every occurrence keeps its own
     // message and elements.
     MessageContentPool::global().shareMessageContent(builder.message());
+    releaseUnusedCapacity(builder.message());
 
     return {builder.release(), highlight};
 }

@@ -722,7 +722,7 @@ public:
     void addToContainer(MessageLayoutContainer &container,
                         const MessageLayoutContext &ctx) override;
 
-    TextElement *formatTime(const QTime &time);
+    std::unique_ptr<TextElement> formatTime(const QTime &time) const;
     MessageElement *setLink(const Link &link) override;
 
     QTime time() const
@@ -736,6 +736,8 @@ public:
 
 private:
     QTime time_;
+    /// Created the first time the element is laid out. Most messages of a long
+    /// history are never shown, so they don't need to keep one.
     std::unique_ptr<TextElement> element_;
     QString format_;
 };

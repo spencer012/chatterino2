@@ -93,7 +93,7 @@ TEST(TwitchIrc, BadgeInfoParsing)
 {
     struct TestCase {
         QByteArray input;
-        std::unordered_map<QString, QString> expectedBadgeInfo;
+        TwitchBadgeInfos expectedBadgeInfo;
         std::vector<TwitchBadge> expectedBadges;
     };
 

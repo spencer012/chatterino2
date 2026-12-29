@@ -8,6 +8,7 @@
 #include "messages/MessageFlag.hpp"
 #include "providers/twitch/api/HelixEnums.hpp"
 #include "providers/twitch/ChannelPointReward.hpp"
+#include "providers/twitch/TwitchBadgeInfos.hpp"
 #include "util/QStringHash.hpp"
 
 #include <QColor>
@@ -15,7 +16,6 @@
 
 #include <cinttypes>
 #include <memory>
-#include <unordered_map>
 #include <vector>
 
 class QJsonObject;
@@ -71,7 +71,7 @@ struct Message {
     std::vector<TwitchBadge> twitchBadges;
 
     /// Map of extra data associated with each Twitch badge
-    std::unordered_map<QString, QString> twitchBadgeInfos;
+    TwitchBadgeInfos twitchBadgeInfos;
 
     /// List of external badges associated with this message
     /// The badge should follow the following format: "provider:badgename". e.g.:

@@ -1386,27 +1386,21 @@ TimestampElement::TimestampElement()
 TimestampElement::TimestampElement(QTime time)
     : MessageElement(MessageElementFlag::Timestamp)
     , time_(time)
-    , element_(this->formatTime(time))
 {
-    assert(this->element_ != nullptr);
 }
 
 TimestampElement::TimestampElement(QTime time,
                                    const MessageElementFlags extraFlags)
     : MessageElement(extraFlags | MessageElementFlag::Timestamp)
     , time_(time)
-    , element_(this->formatTime(time))
 {
-    assert(this->element_ != nullptr);
 }
 
 TimestampElement::TimestampElement(TimestampElement::CloneConstructorTag,
                                    QTime time, const MessageElementFlags flags)
     : MessageElement(flags)
     , time_(time)
-    , element_(this->formatTime(time))
 {
-    assert(this->element_ != nullptr);
 }
 
 void TimestampElement::addToContainer(MessageLayoutContainer &container,
@@ -1415,10 +1409,11 @@ void TimestampElement::addToContainer(MessageLayoutContainer &container,
     if (this->matchesFlags(ctx.flags))
     {
         this->setTooltip(this->getTooltip());
-        if (getSettings()->timestampFormat != this->format_)
+        if (!this->element_ ||
+            getSettings()->timestampFormat != this->format_)
         {
             this->format_ = getSettings()->timestampFormat.getValue();
-            this->element_.reset(this->formatTime(this->time_));
+            this->element_ = this->formatTime(this->time_);
             this->element_->shareContent(MessageContentPool::global());
         }
 
@@ -1426,14 +1421,16 @@ void TimestampElement::addToContainer(MessageLayoutContainer &container,
     }
 }
 
-TextElement *TimestampElement::formatTime(const QTime &time)
+std::unique_ptr<TextElement> TimestampElement::formatTime(
+    const QTime &time) const
 {
     static QLocale locale("en_US");
 
     QString format = locale.toString(time, getSettings()->timestampFormat);
 
-    auto *text = new TextElement(format, this->getFlags(), MessageColor::System,
-                                 FontStyle::TimestampMedium);
+    auto text = std::make_unique<TextElement>(format, this->getFlags(),
+                                              MessageColor::System,
+                                              FontStyle::TimestampMedium);
     text->setLink(this->getLink());
     text->setTooltip(this->getTooltip());
     return text;
@@ -1442,7 +1439,10 @@ TextElement *TimestampElement::formatTime(const QTime &time)
 MessageElement *TimestampElement::setLink(const Link &link)
 {
     MessageElement::setLink(link);
-    this->element_->setLink(link);
+    if (this->element_)
+    {
+        this->element_->setLink(link);
+    }
     return this;
 }
 
@@ -1451,7 +1451,9 @@ QJsonObject TimestampElement::toJson() const
     auto base = MessageElement::toJson();
     base["type"_L1] = u"TimestampElement"_s;
     base["time"_L1] = this->time_.toString(Qt::ISODate);
-    base["element"_L1] = this->element_->toJson();
+    base["element"_L1] = this->element_
+                             ? this->element_->toJson()
+                             : this->formatTime(this->time_)->toJson();
     base["format"_L1] = this->format_;
 
     return base;
