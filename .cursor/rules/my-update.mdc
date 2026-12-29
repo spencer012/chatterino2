@@ -72,6 +72,28 @@ benchmarks instead. Use a GitHub noreply author address for new commits.
   cost is `MessagePtr` copies/releases, so keep per-message loops off the GUI
   thread or batched. Disabled timings: `chatterino-test
   --gtest_also_run_disabled_tests --gtest_filter=*SearchPerformance*`.
+- Nothing that happens often may go through the whole history on the GUI thread:
+  every message is a cache miss, or a page fault once the history was paged out.
+  - `Channel` keeps `messageIDIndex_` up to date when messages are replaced or
+    added instead of dropping it, and `findUserCandidates()` uses a compact ring
+    of login hashes (`userTags_`) for timeouts, usercards and `/reply`. Both are
+    built on first use. Every change to `messages_` must update or invalidate
+    them.
+  - `fillInMissingMessages()` only rewrites the end of the history.
+    `filledInMessages` carries a `FilledInRange`, so views and the scrollbar
+    replace just that part.
+  - Pausing a view doesn't copy its history. `MessageViewQueue::freeze()` only
+    keeps the items that are evicted while it's paused. Items have stable
+    sequence numbers, used for the last-read marker.
+  - A loaded image only lays out the messages that were waiting for it
+    (`UnloadedImageCollector`, `MessageLayoutContainer::hasOutdatedImages()`).
+  - Tests: `LargeHistory.*` (random changes against a full rebuild) and
+    `MessageViewQueue.*`. Timings:
+    `--gtest_also_run_disabled_tests --gtest_filter=LargeHistoryPerformance.*`.
+- Memory per message: `TimestampElement` creates its text on first layout, badge
+  infos are a `flat_map` (`TwitchBadgeInfos`), and `releaseUnusedCapacity()`
+  trims finished messages. `cmake/SegmentHeap.manifest` turns on the Windows
+  segment heap if Visual Studio doesn't come with its own script for it.
 - Details and probes are documented in `docs/message-cache-controls.md` and
   `docs/message-cache-performance.md`; tests cover images, layouts and channels.
 
