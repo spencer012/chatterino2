@@ -355,7 +355,9 @@ private:
     void messageRemoveFromStart(MessagePtr &message);
     void messageReplaced(size_t hint, const MessagePtr &prev,
                          const MessagePtr &replacement);
-    void messagesUpdated();
+    /// The channel removed @a removed messages from the start, and changed all
+    /// but the first @a keep of the remaining ones.
+    void messagesFilledIn(size_t removed, size_t keep);
 
     void performLayout(bool causedByScrollbar = false,
                        bool disableAnimation = false);
@@ -418,6 +420,9 @@ private:
     void enableScrolling(const QPointF &scrollStart);
     void disableScrolling();
 
+    /// Returns the index of @a message in the visible messages
+    std::optional<size_t> findVisibleMessage(const MessagePtr &message);
+
     /**
      * Scrolls to a message layout that must be from this view.
      *
@@ -441,7 +446,6 @@ private:
     bool bufferInvalidationQueued_ = false;
 
     bool lastMessageHasAlternateBackground_ = false;
-    bool lastMessageHasAlternateBackgroundReverse_ = true;
 
     /// Tracks the area of animated elements in the last full repaint.
     /// Disjoint animated rows exclude the unchanged rows between them.
@@ -460,9 +464,10 @@ private:
 
     std::optional<MessageElementFlags> overrideFlags_;
     MessageLayoutPtr lastReadMessage_;
+    /// Position of `lastReadMessage_` in `messages_`
+    int64_t lastReadSequence_ = 0;
 
     ThreadGuard snapshotGuard_;
-    MessageLayoutSnapshot snapshot_;
     MessageCacheStats cacheStats_;
     QString lastCacheLogReport_;
     SteadyClock::time_point lastCacheLogTime_{};

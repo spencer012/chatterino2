@@ -120,7 +120,7 @@ bool checkMessageUserName(const QString &userName, const MessagePtr &message)
 
 ChannelPtr filterMessages(const QString &userName, ChannelPtr channel)
 {
-    std::vector<MessagePtr> snapshot = channel->getMessageSnapshot();
+    const auto candidates = channel->findUserCandidates(userName);
 
     ChannelPtr channelPtr;
     if (channel->isTwitchChannel())
@@ -133,16 +133,16 @@ ChannelPtr filterMessages(const QString &userName, ChannelPtr channel)
             std::make_shared<Channel>(channel->getName(), Channel::Type::None);
     }
 
-    // Busy channels keep hundreds of thousands of messages, so the scan is
-    // split over the thread pool
+    // Every moderation message is a candidate. Busy channels can have a lot of
+    // them, so the scan is split over the thread pool.
     auto matches = parallelFilterRanges<MessagePtr>(
-        snapshot.size(), 4096, [&](size_t begin, size_t end) {
+        candidates.size(), 4096, [&](size_t begin, size_t end) {
             std::vector<MessagePtr> found;
             for (size_t i = begin; i < end; ++i)
             {
-                if (checkMessageUserName(userName, snapshot[i]))
+                if (checkMessageUserName(userName, candidates[i]))
                 {
-                    found.push_back(snapshot[i]);
+                    found.push_back(candidates[i]);
                 }
             }
             return found;

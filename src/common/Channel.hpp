@@ -11,12 +11,14 @@
 #include "messages/MessageSink.hpp"
 #include "util/QStringHash.hpp"
 
+#include <boost/circular_buffer.hpp>
 #include <magic_enum/magic_enum.hpp>
 #include <pajlada/signals/signal.hpp>
 #include <QDate>
 #include <QString>
 #include <QTimer>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -70,8 +72,18 @@ public:
     /// (index, prev-message, replacement)
     pajlada::Signals::Signal<size_t, const MessagePtr &, const MessagePtr &>
         messageReplaced;
-    /// Invoked when some number of messages were filled in using time received
-    pajlada::Signals::Signal<const std::vector<MessagePtr> &> filledInMessages;
+    /// Describes how #fillInMissingMessages changed the messages. Only the end
+    /// changes, so that views don't have to go through the whole history.
+    struct FilledInRange {
+        /// How many messages were removed from the start to make room
+        size_t removedFromStart = 0;
+        /// Index of the first message (after the removal) that's different
+        size_t firstChanged = 0;
+    };
+    /// Invoked with the messages that were filled in using time received
+    pajlada::Signals::Signal<const std::vector<MessagePtr> &,
+                             const FilledInRange &>
+        filledInMessages;
     pajlada::Signals::NoArgSignal displayNameChanged;
     pajlada::Signals::NoArgSignal messagesCleared;
     pajlada::Signals::Signal<size_t> messageLimitChanged;
@@ -136,6 +148,17 @@ public:
 
     MessagePtr findMessageByID(QStringView messageID) final;
 
+    /// Returns the messages that may be from or about the user with the login
+    /// name @a login, oldest first.
+    ///
+    /// This has all messages from the user (names are compared case
+    /// insensitively), but also some unrelated ones, so callers need to check
+    /// the messages. It doesn't have to read every message to find them.
+    std::vector<MessagePtr> findUserCandidates(const QString &login);
+
+    /// Returns the index of @a message, or none if it isn't in this channel
+    std::optional<size_t> indexOf(const MessagePtr &message) const;
+
     bool hasMessages() const;
 
     size_t countMessages() const;
@@ -175,11 +198,24 @@ protected:
 private:
     bool canRecurse() const noexcept;
 
+    void invalidateIndices();
+    void indexReplacement(size_t index, const MessagePtr &prev,
+                          const MessagePtr &replacement);
+    void unindexMessageID(const MessagePtr &message);
+    /// Where messages with a timestamp of @a oldest or newer may need to go
+    size_t fillInStart(const QDateTime &oldest) const;
+
     const QString name_;
     LimitedQueue<MessagePtr> messages_;
     pajlada::Signals::SignalHolder historySettingsConnections_;
     std::unordered_map<QString, std::weak_ptr<const Message>> messageIDIndex_;
     bool messageIDIndexValid_ = false;
+    /// A hash of the user for each message in `messages_`. Going through the
+    /// messages themselves is slow for long histories, as every one of them is
+    /// a cache miss, or a page fault if it wasn't used for a while.
+    /// Built once it's needed, like `messageIDIndex_`.
+    boost::circular_buffer<uint32_t> userTags_;
+    bool userTagsValid_ = false;
     Type type_;
     bool anythingLogged_ = false;
 

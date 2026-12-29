@@ -112,6 +112,10 @@ public:
     void replaceHighlight(size_t index, ScrollbarHighlight replacement);
     /// Replaces all highlights with the newest ones of @a highlights that fit.
     void setHighlights(std::vector<ScrollbarHighlight> &&highlights);
+    /// Removes @a removedFromStart highlights from the start, and replaces all
+    /// but the first @a keep of the remaining ones with @a tail.
+    void replaceHighlightsTail(size_t removedFromStart, size_t keep,
+                               const std::vector<ScrollbarHighlight> &tail);
 
     void clearHighlights();
     void setMessageLimit(size_t limit);
@@ -211,6 +215,8 @@ private:
     int64_t highlightOffset_ = 0;
     QPixmap highlightLayer_;
     bool highlightLayerDirty_ = true;
+    /// How far the markers may have moved since the layer was drawn, in pixels
+    qreal highlightLayerOffset_ = 0;
     void rebuildHighlightMarkers();
     void paintHighlights(QPainter &painter);
 

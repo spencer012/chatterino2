@@ -36,6 +36,8 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/Updates.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/Filters.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/FilterPerformance.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/LargeHistory.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/LargeHistoryPerformance.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/SearchPerformance.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/McpServer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/LinkParser.cpp

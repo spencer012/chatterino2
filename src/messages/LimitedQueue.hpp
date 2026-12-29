@@ -448,6 +448,43 @@ public:
         return vec;
     }
 
+    /// Returns the items at @a indices. All of them must be in range.
+    [[nodiscard]] std::vector<T> pick(const std::vector<size_t> &indices) const
+    {
+        std::shared_lock lock(this->mutex_);
+        std::vector<T> items;
+        items.reserve(indices.size());
+        for (auto index : indices)
+        {
+            assert(index < this->buffer_.size());
+            items.push_back(this->buffer_[index]);
+        }
+        return items;
+    }
+
+    /**
+     * @brief Replaces all items from @a first on with @a tail
+     *
+     * @return The items that were evicted from the front to make room
+     */
+    std::vector<T> replaceTail(size_t first, const std::vector<T> &tail)
+    {
+        std::unique_lock lock(this->mutex_);
+        assert(first <= this->buffer_.size());
+        this->buffer_.erase_end(this->buffer_.size() - first);
+        std::vector<T> evicted;
+        for (const auto &item : tail)
+        {
+            if (this->buffer_.full())
+            {
+                evicted.push_back(std::move(this->buffer_.front()));
+            }
+            this->buffer_.push_back(item);
+        }
+        ++this->revision_;
+        return evicted;
+    }
+
     [[nodiscard]] std::vector<T> firstN(size_t nItems) const
     {
         std::shared_lock lock(this->mutex_);
@@ -533,6 +570,23 @@ public:
             if (pred(*it))
             {
                 return *it;
+            }
+        }
+
+        return std::nullopt;
+    }
+
+    /// Like #rfind, but returns the index of the item
+    template <typename Predicate>
+    [[nodiscard]] std::optional<size_t> rfindIndex(Predicate pred) const
+    {
+        std::shared_lock lock(this->mutex_);
+
+        for (size_t i = this->buffer_.size(); i-- > 0;)
+        {
+            if (pred(this->buffer_[i]))
+            {
+                return i;
             }
         }
 

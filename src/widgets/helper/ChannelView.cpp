@@ -448,6 +448,7 @@ ChannelView::ChannelView(InternalCtor /*tag*/, QWidget *parent, Split *split,
 ChannelView::~ChannelView()
 {
     // Freeing a long history takes a while
+    this->messages_.thaw();
     releaseGradually(this->messages_.takeAll());
     if (this->channel_ && this->channel_.use_count() == 1)
     {
@@ -603,19 +604,8 @@ void ChannelView::pause(PauseReason reason, std::optional<uint> msecs)
     bool wasUnpaused = !this->paused();
     if (wasUnpaused && this->pausable_)
     {
-        const bool timed = getSettings()->cachePerformanceLogging;
-        const auto start = timed ? std::chrono::steady_clock::now()
-                                 : std::chrono::steady_clock::time_point{};
-        this->snapshot_ = this->messages_.live();
+        this->messages_.freeze();
         ++this->cacheStats_.snapshotBuilds;
-        this->cacheStats_.copiedReferences += this->snapshot_.size();
-        if (timed)
-        {
-            this->cacheStats_.snapshotNanoseconds +=
-                std::chrono::duration_cast<std::chrono::nanoseconds>(
-                    std::chrono::steady_clock::now() - start)
-                    .count();
-        }
     }
 
     if (msecs)
@@ -716,7 +706,7 @@ void ChannelView::updatePauses()
 
 void ChannelView::unpaused()
 {
-    this->snapshot_ = MessageLayoutSnapshot{};
+    this->messages_.thaw();
     this->replayManualReading_ = false;
     this->updateGoToBottomVisibility();
 
@@ -1024,13 +1014,13 @@ void ChannelView::updateScrollbarLastMessageMarker(
     if (getSettings()->showLastMessageIndicator &&
         this->scrollBar_->isVisible() && this->lastReadMessage_)
     {
-        const auto it = std::ranges::find(messages, this->lastReadMessage_);
-
-        if (it != messages.end())
+        // This runs for every layout, so it can't search the history
+        const auto index =
+            this->lastReadSequence_ - this->messages_.firstVisibleSequence();
+        if (index >= 0 && index < static_cast<int64_t>(messages.size()))
         {
             // Draw the marker on the bottom edge of the message
-            markerPosition.emplace(
-                static_cast<qreal>(std::distance(messages.begin(), it) + 1));
+            markerPosition.emplace(static_cast<qreal>(index + 1));
         }
     }
 
@@ -1045,7 +1035,6 @@ void ChannelView::clearMessages()
         layout->deleteCache();
     }
     this->messagesOnScreen_.clear();
-    this->snapshot_ = MessageLayoutSnapshot{};
     this->animationArea_ = {};
     this->selection_ = {};
     this->doubleClickSelection_ = {};
@@ -1057,7 +1046,13 @@ void ChannelView::clearMessages()
     this->invalidateReplayIndex();
     // Clear all stored messages in this chat widget. Freeing a long history
     // takes a while, so it's spread over a few event loop turns.
+    this->messages_.thaw();
     releaseGradually(this->messages_.takeAll());
+    if (this->paused())
+    {
+        // Stay empty until the view is unpaused
+        this->messages_.freeze();
+    }
     this->scrollBar_->clearHighlights();
     this->scrollBar_->setLastMessageMarker(std::nullopt);
     this->scrollBar_->resetBounds();
@@ -1067,7 +1062,6 @@ void ChannelView::clearMessages()
     this->update();
 
     this->lastMessageHasAlternateBackground_ = false;
-    this->lastMessageHasAlternateBackgroundReverse_ = true;
 }
 
 Scrollbar &ChannelView::getScrollBar()
@@ -1172,7 +1166,7 @@ const MessageLayoutSnapshot &ChannelView::getMessagesSnapshot()
 {
     this->snapshotGuard_.guard();
     ++this->cacheStats_.snapshotReuses;
-    return this->paused() ? this->snapshot_ : this->messages_.live();
+    return this->messages_.visible();
 }
 
 QString ChannelView::cacheDiagnostics(bool includeContentPool) const
@@ -1387,7 +1381,8 @@ void ChannelView::setChannel(const ChannelPtr &underlyingChannel,
         });
 
     this->channelConnections_.managedConnect(
-        underlyingChannel->filledInMessages, [this](const auto &messages) {
+        underlyingChannel->filledInMessages,
+        [this](const auto &messages, const auto &) {
             std::vector<MessagePtr> filtered;
             filtered.reserve(messages.size());
             std::copy_if(messages.begin(), messages.end(),
@@ -1442,10 +1437,11 @@ void ChannelView::setChannel(const ChannelPtr &underlyingChannel,
         });
 
     // on messages filled in
-    this->channelConnections_.managedConnect(this->channel_->filledInMessages,
-                                             [this](const auto &) {
-                                                 this->messagesUpdated();
-                                             });
+    this->channelConnections_.managedConnect(
+        this->channel_->filledInMessages,
+        [this](const auto &, const auto &range) {
+            this->messagesFilledIn(range.removedFromStart, range.firstChanged);
+        });
 
     this->underlyingChannel_ = underlyingChannel;
 
@@ -1644,19 +1640,23 @@ void ChannelView::messageAddedAtStart(std::vector<MessagePtr> &messages)
     std::vector<MessageLayoutPtr> messageRefs;
     messageRefs.resize(messages.size());
 
+    // The background alternates, starting from the message below
+    const auto &existing = this->messages_.live();
+    bool alternateBackground = existing.empty()
+                                   ? !this->lastMessageHasAlternateBackground_
+                                   : !existing.front()->flags.has(
+                                         MessageLayoutFlag::AlternateBackground);
+
     /// Create message layouts
-    for (size_t i = 0; i < messages.size(); i++)
+    for (size_t i = messages.size(); i-- > 0;)
     {
         auto message = messages.at(i);
         auto layout = std::make_shared<MessageLayout>(message);
 
         // alternate color
-        if (!this->lastMessageHasAlternateBackgroundReverse_)
-        {
-            layout->flags.set(MessageLayoutFlag::AlternateBackground);
-        }
-        this->lastMessageHasAlternateBackgroundReverse_ =
-            !this->lastMessageHasAlternateBackgroundReverse_;
+        layout->flags.set(MessageLayoutFlag::AlternateBackground,
+                          alternateBackground);
+        alternateBackground = !alternateBackground;
 
         messageRefs.at(i) = std::move(layout);
     }
@@ -1715,29 +1715,102 @@ void ChannelView::messageReplaced(size_t hint, const MessagePtr &prev,
                                        replacement->getScrollBarHighlight());
 
     this->messages_.replaceItem(index, newItem);
+    if (this->lastReadMessage_ == oldItem)
+    {
+        this->lastReadMessage_ = newItem;
+    }
     this->queueLayout();
 }
 
-void ChannelView::messagesUpdated()
+void ChannelView::messagesFilledIn(size_t removed, size_t keep)
 {
     this->invalidateReplayIndex();
-    auto snapshot = this->channel_->getMessageSnapshot();
 
-    releaseGradually(this->messages_.takeAll());
-    this->scrollBar_->clearHighlights();
-    this->scrollBar_->resetBounds();
-    this->scrollBar_->setMaximum(qreal(snapshot.size()));
-    this->scrollBar_->setMinimum(0);
-    this->lastMessageHasAlternateBackground_ = false;
-    this->lastMessageHasAlternateBackgroundReverse_ = true;
+    // The history before the first new message stays as it is
+    const auto &items = this->messages_.live();
+    const auto oldSize = items.size();
+    if (removed + keep > oldSize)
+    {
+        assert(false && "The view must have the same messages as its channel");
+        removed = 0;
+        keep = 0;
+    }
 
-    auto prepared = prepareMessages(std::move(snapshot),
-                                    this->channel_->shouldIgnoreHighlights());
-    this->lastMessageHasAlternateBackground_ = prepared.layouts.size() % 2 == 1;
-    this->messages_.assign(std::move(prepared.layouts));
+    std::unordered_map<const Message *, MessageLayoutPtr> existing;
+    for (size_t i = removed + keep; i < oldSize; ++i)
+    {
+        existing.emplace(items[i]->getMessage(), items[i]);
+    }
+    bool alternateBackground =
+        keep > 0 && !items[removed + keep - 1]->flags.has(
+                        MessageLayoutFlag::AlternateBackground);
+
+    const auto messages = this->channel_->getMessageSnapshot(
+        this->channel_->countMessages() - keep);
+    std::vector<MessageLayoutPtr> layouts;
+    layouts.reserve(messages.size());
+    std::vector<ScrollbarHighlight> highlights;
+    highlights.reserve(messages.size());
+    std::optional<size_t> lastReadIndex;
+    for (const auto &message : messages)
+    {
+        const auto it = existing.find(message.get());
+        auto layout = it == existing.end()
+                          ? std::make_shared<MessageLayout>(message)
+                          : it->second;
+        if (layout->flags.has(MessageLayoutFlag::AlternateBackground) !=
+            alternateBackground)
+        {
+            layout->flags.set(MessageLayoutFlag::AlternateBackground,
+                              alternateBackground);
+            layout->invalidateBuffer();
+        }
+        alternateBackground = !alternateBackground;
+        if (this->channel_->shouldIgnoreHighlights())
+        {
+            layout->flags.set(MessageLayoutFlag::IgnoreHighlights);
+        }
+        if (layout == this->lastReadMessage_)
+        {
+            lastReadIndex = keep + layouts.size();
+        }
+        layouts.push_back(std::move(layout));
+        highlights.push_back(message->getScrollBarHighlight());
+    }
+    this->lastMessageHasAlternateBackground_ = alternateBackground;
+
+    this->messages_.replaceTail(removed, keep, layouts);
+    if (lastReadIndex)
+    {
+        this->lastReadSequence_ = this->messages_.firstSequence() +
+                                  static_cast<int64_t>(*lastReadIndex);
+    }
     if (this->showScrollbarHighlights())
     {
-        this->scrollBar_->setHighlights(std::move(prepared.highlights));
+        this->scrollBar_->replaceHighlightsTail(removed, keep, highlights);
+    }
+
+    const auto added = static_cast<int>(keep + layouts.size()) -
+                       static_cast<int>(oldSize - removed);
+    if (this->paused())
+    {
+        this->pauseScrollMaximumOffset_ += added;
+        this->pauseScrollMinimumOffset_ += static_cast<int>(removed);
+        this->pauseSelectionOffset_ += static_cast<uint32_t>(removed);
+    }
+    else
+    {
+        this->scrollBar_->offsetMaximum(added);
+        if (removed > 0)
+        {
+            this->scrollBar_->offsetMinimum(static_cast<qreal>(removed));
+            if (this->showingLatestMessages_ && !this->isVisible())
+            {
+                this->scrollBar_->scrollToBottom(false);
+            }
+            this->selection_.shiftMessageIndex(removed);
+            this->doubleClickSelection_.shiftMessageIndex(removed);
+        }
     }
 
     this->queueLayout();
@@ -1748,6 +1821,9 @@ void ChannelView::updateLastReadMessage()
     if (auto lastMessage = this->messages_.last())
     {
         this->lastReadMessage_ = *lastMessage;
+        this->lastReadSequence_ =
+            this->messages_.firstSequence() +
+            static_cast<int64_t>(this->messages_.size()) - 1;
     }
 
     this->updateScrollbarLastMessageMarker(this->getMessagesSnapshot());
@@ -1845,6 +1921,45 @@ MessageElementFlags ChannelView::getFlags() const
     return flags;
 }
 
+std::optional<size_t> ChannelView::findVisibleMessage(const MessagePtr &message)
+{
+    const auto &visible = this->getMessagesSnapshot();
+    if (visible.empty())
+    {
+        return std::nullopt;
+    }
+
+    // `channel_` has the same messages as `messages_`, but finding one there
+    // only compares pointers and doesn't have to read every layout.
+    const auto channelIndex = this->channel_->indexOf(message);
+    if (channelIndex)
+    {
+        const auto index = this->messages_.firstSequence() +
+                           static_cast<int64_t>(*channelIndex) -
+                           this->messages_.firstVisibleSequence();
+        if (index >= 0 && index < static_cast<int64_t>(visible.size()) &&
+            visible[static_cast<size_t>(index)]->getMessagePtr() == message)
+        {
+            return static_cast<size_t>(index);
+        }
+    }
+    else if (!this->paused())
+    {
+        return std::nullopt;
+    }
+
+    // The history changed while the view was paused
+    const auto it = std::ranges::find_if(
+        visible.rbegin(), visible.rend(), [&](const auto &layout) {
+            return layout->getMessagePtr() == message;
+        });
+    if (it == visible.rend())
+    {
+        return std::nullopt;
+    }
+    return static_cast<size_t>(std::distance(it, visible.rend()) - 1);
+}
+
 bool ChannelView::scrollToMessage(const MessagePtr &message)
 {
     if (!this->mayContainMessage(message))
@@ -1852,33 +1967,14 @@ bool ChannelView::scrollToMessage(const MessagePtr &message)
         return false;
     }
 
-    auto &messagesSnapshot = this->getMessagesSnapshot();
-    if (messagesSnapshot.size() == 0)
+    const auto index = this->findVisibleMessage(message);
+    if (!index)
     {
         return false;
     }
 
-    // TODO: Figure out if we can somehow binary-search here.
-    //       Currently, a message only sometimes stores a QDateTime,
-    //       but always a QTime (inaccurate on midnight).
-    //
-    // We're searching from the bottom since it's more likely for a user
-    // wanting to go to a message that recently scrolled out of view.
-    size_t messageIdx = messagesSnapshot.size() - 1;
-    for (; messageIdx < SIZE_MAX; messageIdx--)
-    {
-        if (messagesSnapshot[messageIdx]->getMessagePtr() == message)
-        {
-            break;
-        }
-    }
-
-    if (messageIdx == SIZE_MAX)
-    {
-        return false;
-    }
-
-    this->scrollToMessageLayout(messagesSnapshot[messageIdx].get(), messageIdx);
+    this->scrollToMessageLayout(this->getMessagesSnapshot()[*index].get(),
+                                *index);
     if (this->split_)
     {
         getApp()->getWindows()->select(this->split_);
@@ -1892,6 +1988,18 @@ bool ChannelView::scrollToMessageId(const QString &messageId)
     if (messagesSnapshot.size() == 0)
     {
         return false;
+    }
+
+    // Most of the time, the channel can look it up without going through all
+    // messages
+    if (this->underlyingChannel_)
+    {
+        const auto message =
+            this->underlyingChannel_->findMessageByID(messageId);
+        if (message && this->scrollToMessage(message))
+        {
+            return true;
+        }
     }
 
     // We're searching from the bottom since it's more likely for a user
@@ -2454,16 +2562,11 @@ void ChannelView::drawMessages(QPainter &painter, const QRegion &area)
              !replyNavigationTargetFound)
     {
         // The target is outside the drawn range, so align it to the top
-        const auto target = std::ranges::find_if(
-            messagesSnapshot, [this](const MessageLayoutPtr &layout) {
-                return layout->getMessagePtr() == this->replyNavigationTarget_;
-            });
-        if (target != messagesSnapshot.end())
+        if (const auto target =
+                this->findVisibleMessage(this->replyNavigationTarget_))
         {
-            const auto targetIndex = static_cast<qreal>(
-                std::distance(messagesSnapshot.begin(), target));
             this->queueReplyNavigationTargetScroll(
-                this->scrollBar_->getMinimum() + targetIndex);
+                this->scrollBar_->getMinimum() + static_cast<qreal>(*target));
         }
     }
 }

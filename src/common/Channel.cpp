@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <ranges>
 
 namespace {
 
@@ -37,6 +38,39 @@ struct RecursionGuard {
 
     uint8_t *count;
 };
+
+using namespace chatterino;
+
+/// Histories shorter than this are scanned. That's cheaper than maintaining a
+/// hash table.
+constexpr size_t INDEX_MESSAGE_COUNT = 10000;
+
+/// Tag for messages that may be about any user, not just their sender
+constexpr uint32_t ANY_USER_TAG = 0;
+
+/// Case insensitive hash of a login name, never ANY_USER_TAG
+uint32_t loginTag(QStringView login)
+{
+    uint32_t hash = 2166136261U;
+    for (const auto c : login)
+    {
+        hash = (hash ^ c.toCaseFolded().unicode()) * 16777619U;
+    }
+    return hash == ANY_USER_TAG ? 1 : hash;
+}
+
+uint32_t userTag(const Message &message)
+{
+    // Moderation messages name their target. Some subscription messages only
+    // have the user in their text.
+    if (!message.timeoutUser.isEmpty() ||
+        (message.loginName.isEmpty() &&
+         message.flags.has(MessageFlag::Subscription)))
+    {
+        return ANY_USER_TAG;
+    }
+    return loginTag(message.loginName);
+}
 
 }  // namespace
 
@@ -137,10 +171,14 @@ void Channel::setMessageLimit(size_t limit)
         return;
     }
     auto removed = this->messages_.setLimit(limit);
-    this->messageIDIndexValid_ = false;
-    this->messageIDIndex_.clear();
+    if (this->userTagsValid_)
+    {
+        this->userTags_.erase_begin(removed.size());
+        this->userTags_.set_capacity(this->messageLimit());
+    }
     for (const auto &message : removed)
     {
+        this->unindexMessageID(message);
         this->messageRemovedFromStart(message);
     }
     this->messageLimitChanged.invoke(this->messageLimit());
@@ -220,21 +258,18 @@ void Channel::addMessage(MessagePtr message, MessageContext context,
 
     if (this->messages_.pushBack(message, deleted))
     {
-        if (this->messageIDIndexValid_)
-        {
-            auto it = this->messageIDIndex_.find(deleted->id);
-            if (it != this->messageIDIndex_.end() &&
-                it->second.lock() == deleted)
-            {
-                this->messageIDIndex_.erase(it);
-            }
-        }
+        this->unindexMessageID(deleted);
         this->messageRemovedFromStart(deleted);
     }
 
     if (this->messageIDIndexValid_ && !message->id.isEmpty())
     {
         this->messageIDIndex_[message->id] = message;
+    }
+    if (this->userTagsValid_)
+    {
+        // This evicts the oldest tag if a message was evicted
+        this->userTags_.push_back(userTag(*message));
     }
 
     this->messageAppended.invoke(message, overridingFlags);
@@ -258,16 +293,20 @@ void Channel::addOrReplaceTimeout(MessagePtr message, const QDateTime &now)
 {
     const auto user = message->timeoutUser;
     MessagePtr pending;
+    const auto recent = this->getMessageSnapshot(20);
+    const auto recentStart = this->messages_.size() - recent.size();
     addOrReplaceChannelTimeout(
-        this->getMessageSnapshot(20), std::move(message), now,
-        [this](auto /*idx*/, auto msg, auto replacement) {
-            this->replaceMessage(msg, replacement);
+        recent, std::move(message), now,
+        [this, recentStart](auto idx, auto msg, auto replacement) {
+            this->replaceMessage(recentStart + static_cast<size_t>(idx), msg,
+                                 replacement);
         },
         [&pending](auto msg) {
             pending = std::move(msg);
         },
         false);
-    this->messages_.forEach([&](const auto &msg) {
+    for (const auto &msg : this->findUserCandidates(user))
+    {
         if (msg->loginName == user &&
             msg->flags.hasNone(
                 {MessageFlag::ModerationAction, MessageFlag::Whisper}))
@@ -275,7 +314,7 @@ void Channel::addOrReplaceTimeout(MessagePtr message, const QDateTime &now)
             msg->flags.set(MessageFlag::Disabled);
             msg->flags.set(MessageFlag::InvalidReplyTarget);
         }
-    });
+    }
     if (pending)
     {
         this->addMessage(pending, MessageContext::Original);
@@ -284,10 +323,13 @@ void Channel::addOrReplaceTimeout(MessagePtr message, const QDateTime &now)
 
 void Channel::addOrReplaceClearChat(MessagePtr message, const QDateTime &now)
 {
+    const auto recent = this->getMessageSnapshot(20);
+    const auto recentStart = this->messages_.size() - recent.size();
     addOrReplaceChannelClear(
-        this->getMessageSnapshot(20), std::move(message), now,
-        [this](auto /*idx*/, auto msg, auto replacement) {
-            this->replaceMessage(msg, replacement);
+        recent, std::move(message), now,
+        [this, recentStart](auto idx, auto msg, auto replacement) {
+            this->replaceMessage(recentStart + static_cast<size_t>(idx), msg,
+                                 replacement);
         },
         [this](auto msg) {
             this->addMessage(msg, MessageContext::Original);
@@ -324,8 +366,18 @@ void Channel::addMessagesAtStart(const std::vector<MessagePtr> &_messages)
     std::vector<MessagePtr> addedMessages =
         this->messages_.pushFront(_messages);
 
-    this->messageIDIndex_.clear();
-    this->messageIDIndexValid_ = false;
+    // Newest first, because the index has the newest message for each ID
+    for (const auto &msg : addedMessages | std::views::reverse)
+    {
+        if (this->messageIDIndexValid_ && !msg->id.isEmpty())
+        {
+            this->messageIDIndex_.try_emplace(msg->id, msg);
+        }
+        if (this->userTagsValid_)
+        {
+            this->userTags_.push_front(userTag(*msg));
+        }
+    }
 
     if (addedMessages.size() != 0)
     {
@@ -341,15 +393,12 @@ void Channel::resetMessages(std::vector<MessagePtr> messages)
     }));
 
     this->messages_.replaceAll(std::move(messages));
-
-    this->messageIDIndex_.clear();
-    this->messageIDIndexValid_ = false;
+    this->invalidateIndices();
 }
 
 std::vector<MessagePtr> Channel::takeMessages()
 {
-    this->messageIDIndex_.clear();
-    this->messageIDIndexValid_ = false;
+    this->invalidateIndices();
     return this->messages_.takeAll();
 }
 
@@ -371,20 +420,28 @@ void Channel::fillInMissingMessages(const std::vector<MessagePtr> &messages)
         msg->freeze();
     }
 
-    auto snapshot = this->getMessageSnapshot();
-    if (snapshot.size() == 0)
+    if (this->messages_.empty())
     {
         // There are no messages in this channel yet so we can just insert them
         // at the front in order
         this->messages_.pushFront(messages);
-        this->filledInMessages.invoke(messages);
+        this->invalidateIndices();
+        this->filledInMessages.invoke(messages, FilledInRange{});
         return;
     }
+
+    const auto oldest = std::ranges::min_element(
+        messages, {}, [](const auto &msg) -> const QDateTime & {
+            return msg->timestamp;
+        });
+    const auto tailStart = this->fillInStart((*oldest)->timestamp);
+    const auto snapshot =
+        this->messages_.lastN(this->messages_.size() - tailStart);
 
     std::unordered_set<QString> existingMessageIds;
     existingMessageIds.reserve(snapshot.size());
 
-    // First, collect the ids of every message already present in the channel
+    // First, collect the ids of the messages already present in the channel
     for (const auto &msg : snapshot)
     {
         if (msg->flags.has(MessageFlag::System) || msg->id.isEmpty())
@@ -403,6 +460,17 @@ void Channel::fillInMissingMessages(const std::vector<MessagePtr> &messages)
         {
             continue;
         }
+        if (this->messageIDIndexValid_)
+        {
+            const auto it = this->messageIDIndex_.find(msg->id);
+            const auto existing = it == this->messageIDIndex_.end()
+                                      ? nullptr
+                                      : it->second.lock();
+            if (existing && !existing->flags.has(MessageFlag::System))
+            {
+                continue;
+            }
+        }
         incoming.push_back(msg);
     }
     if (incoming.empty())
@@ -413,24 +481,127 @@ void Channel::fillInMissingMessages(const std::vector<MessagePtr> &messages)
                      [](const auto &a, const auto &b) {
                          return a->timestamp < b->timestamp;
                      });
-    std::vector<MessagePtr> merged;
-    merged.reserve(snapshot.size() + incoming.size());
     size_t next = 0;
-    for (const auto &msg : incoming)
-    {
+    const auto skipOlder = [&](const MessagePtr &msg, auto &&onSkipped) {
         while (next < snapshot.size() &&
                (snapshot[next]->flags.has(MessageFlag::System) ||
                 snapshot[next]->timestamp <= msg->timestamp))
         {
-            merged.push_back(snapshot[next++]);
+            onSkipped(snapshot[next++]);
         }
+    };
+    // Messages before the first new one stay where they are
+    skipOlder(incoming.front(), [](const auto &) {});
+    const auto firstChanged = tailStart + next;
+
+    std::vector<MessagePtr> merged;
+    merged.reserve(snapshot.size() - next + incoming.size());
+    for (const auto &msg : incoming)
+    {
+        skipOlder(msg, [&](const auto &older) {
+            merged.push_back(older);
+        });
         merged.push_back(msg);
     }
-    merged.insert(merged.end(), snapshot.begin() + next, snapshot.end());
-    this->messages_.replaceAll(merged);
+    merged.insert(merged.end(),
+                  snapshot.begin() + static_cast<std::ptrdiff_t>(next),
+                  snapshot.end());
+
+    if (this->userTagsValid_)
+    {
+        this->userTags_.erase_end(this->messages_.size() - firstChanged);
+        for (const auto &msg : merged)
+        {
+            this->userTags_.push_back(userTag(*msg));
+        }
+    }
+    const auto evicted = this->messages_.replaceTail(firstChanged, merged);
+    if (this->messageIDIndexValid_)
+    {
+        for (const auto &msg : incoming)
+        {
+            if (!msg->id.isEmpty())
+            {
+                this->messageIDIndex_[msg->id] = msg;
+            }
+        }
+        for (const auto &msg : evicted)
+        {
+            this->unindexMessageID(msg);
+        }
+    }
+
+    const auto removed = std::min(evicted.size(), firstChanged);
+    this->filledInMessages.invoke(incoming,
+                                  FilledInRange{
+                                      .removedFromStart = removed,
+                                      .firstChanged = firstChanged - removed,
+                                  });
+}
+
+size_t Channel::fillInStart(const QDateTime &oldest) const
+{
+    if (this->messages_.size() < INDEX_MESSAGE_COUNT)
+    {
+        return 0;
+    }
+
+    // Usually, the missing messages are recent ones, e.g. after reconnecting.
+    // Go back until everything is clearly older than them. Messages are mostly
+    // sorted by time, but not strictly, and the history can have slightly
+    // different timestamps for the same message.
+    constexpr qint64 MARGIN_MS = 60 * 1000;
+    constexpr size_t OLDER_MESSAGES = 64;
+    const auto cutoff = oldest.addMSecs(-MARGIN_MS);
+    size_t older = 0;
+    return this->messages_
+        .rfindIndex([&](const MessagePtr &msg) {
+            if (msg->flags.has(MessageFlag::System))
+            {
+                return false;  // these have the local time
+            }
+            older = msg->timestamp < cutoff ? older + 1 : 0;
+            return older == OLDER_MESSAGES;
+        })
+        .value_or(0);
+}
+
+void Channel::invalidateIndices()
+{
     this->messageIDIndex_.clear();
     this->messageIDIndexValid_ = false;
-    this->filledInMessages.invoke(messages);
+    this->userTags_.clear();
+    this->userTagsValid_ = false;
+}
+
+void Channel::unindexMessageID(const MessagePtr &message)
+{
+    if (!this->messageIDIndexValid_)
+    {
+        return;
+    }
+    auto it = this->messageIDIndex_.find(message->id);
+    if (it != this->messageIDIndex_.end() && it->second.lock() == message)
+    {
+        this->messageIDIndex_.erase(it);
+    }
+}
+
+void Channel::indexReplacement(size_t index, const MessagePtr &prev,
+                               const MessagePtr &replacement)
+{
+    if (this->messageIDIndexValid_)
+    {
+        this->unindexMessageID(prev);
+        if (!replacement->id.isEmpty())
+        {
+            this->messageIDIndex_.try_emplace(replacement->id, replacement);
+        }
+    }
+    if (this->userTagsValid_)
+    {
+        this->userTags_[index] = userTag(*replacement);
+    }
 }
 
 void Channel::replaceMessage(const MessagePtr &message,
@@ -443,12 +614,12 @@ void Channel::replaceMessage(const MessagePtr &message,
     }
 
     replacement->freeze();
-    this->messageIDIndex_.clear();
-    this->messageIDIndexValid_ = false;
     int index = this->messages_.replaceItem(message, replacement);
 
     if (index >= 0)
     {
+        this->indexReplacement(static_cast<size_t>(index), message,
+                               replacement);
         this->messageReplaced.invoke((size_t)index, message, replacement);
     }
 }
@@ -464,10 +635,9 @@ void Channel::replaceMessage(size_t index, const MessagePtr &replacement)
     replacement->freeze();
 
     MessagePtr prev;
-    this->messageIDIndex_.clear();
-    this->messageIDIndexValid_ = false;
     if (this->messages_.replaceItem(index, replacement, &prev))
     {
+        this->indexReplacement(index, prev, replacement);
         this->messageReplaced.invoke(index, prev, replacement);
     }
 }
@@ -483,11 +653,11 @@ void Channel::replaceMessage(size_t hint, const MessagePtr &message,
 
     replacement->freeze();
 
-    this->messageIDIndex_.clear();
-    this->messageIDIndexValid_ = false;
     auto index = this->messages_.replaceItem(hint, message, replacement);
     if (index >= 0)
     {
+        this->indexReplacement(static_cast<size_t>(index), message,
+                               replacement);
         this->messageReplaced.invoke(static_cast<size_t>(index), message,
                                      replacement);
     }
@@ -511,15 +681,14 @@ void Channel::clearMessages()
     }
 
     this->messages_.clear();
-    this->messageIDIndex_.clear();
-    this->messageIDIndexValid_ = false;
+    this->invalidateIndices();
     this->messagesCleared.invoke();
 }
 
 MessagePtr Channel::findMessageByID(QStringView messageID)
 {
     // Small queues are cheaper to scan than to maintain a hash table.
-    if (this->messages_.size() >= 10000 && !messageID.isEmpty())
+    if (this->messages_.size() >= INDEX_MESSAGE_COUNT && !messageID.isEmpty())
     {
         if (!this->messageIDIndexValid_)
         {
@@ -546,6 +715,40 @@ MessagePtr Channel::findMessageByID(QStringView messageID)
     }
 
     return res;
+}
+
+std::vector<MessagePtr> Channel::findUserCandidates(const QString &login)
+{
+    if (!this->userTagsValid_)
+    {
+        this->userTags_.clear();
+        this->userTags_.set_capacity(this->messages_.limit());
+        this->messages_.forEach([this](const auto &msg) {
+            this->userTags_.push_back(userTag(*msg));
+        });
+        this->userTagsValid_ = true;
+    }
+    assert(this->userTags_.size() == this->messages_.size());
+
+    const auto tag = loginTag(login);
+    std::vector<size_t> indices;
+    size_t index = 0;
+    for (const auto userTag : this->userTags_)
+    {
+        if (userTag == tag || userTag == ANY_USER_TAG)
+        {
+            indices.push_back(index);
+        }
+        ++index;
+    }
+    return this->messages_.pick(indices);
+}
+
+std::optional<size_t> Channel::indexOf(const MessagePtr &message) const
+{
+    return this->messages_.rfindIndex([&](const MessagePtr &msg) {
+        return msg == message;
+    });
 }
 
 void Channel::applySimilarityFilters(const MessagePtr &message) const

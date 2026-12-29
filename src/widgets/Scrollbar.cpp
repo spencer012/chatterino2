@@ -82,8 +82,19 @@ void Scrollbar::addHighlight(ScrollbarHighlight highlight)
     {
         this->highlightMarkers_.erase(this->highlightOffset_++);
     }
-    if (!highlight.isNull())
+    if (highlight.isNull())
     {
+        // In a long history, this moves the markers by a fraction of a pixel.
+        // That's not worth drawing thousands of them for every message.
+        constexpr qreal MAX_OFFSET = 0.25;
+        this->highlightLayerOffset_ +=
+            static_cast<qreal>(this->height()) /
+            static_cast<qreal>(this->highlights_.size() + 1);
+        this->highlightLayerDirty_ |= this->highlightLayerOffset_ > MAX_OFFSET;
+    }
+    else
+    {
+        this->highlightLayerDirty_ = true;
         this->highlightMarkers_.emplace(
             this->highlightOffset_ + static_cast<int64_t>(std::min(
                                          this->highlights_.size(),
@@ -91,7 +102,6 @@ void Scrollbar::addHighlight(ScrollbarHighlight highlight)
             highlight);
     }
     this->highlights_.push_back(std::move(highlight));
-    this->highlightLayerDirty_ = true;
 }
 
 void Scrollbar::addHighlightsAtStart(
@@ -107,9 +117,15 @@ void Scrollbar::addHighlightsAtStart(
 
     for (size_t i = 0; i < nItems; i++)
     {
-        this->highlights_.push_front(highlights[highlights.size() - 1 - i]);
+        const auto &highlight = highlights[highlights.size() - 1 - i];
+        this->highlights_.push_front(highlight);
+        --this->highlightOffset_;
+        if (!highlight.isNull())
+        {
+            this->highlightMarkers_.emplace(this->highlightOffset_, highlight);
+        }
     }
-    this->rebuildHighlightMarkers();
+    this->highlightLayerDirty_ = true;
 }
 
 void Scrollbar::replaceHighlight(size_t index, ScrollbarHighlight replacement)
@@ -140,6 +156,31 @@ void Scrollbar::setHighlights(std::vector<ScrollbarHighlight> &&highlights)
                              std::make_move_iterator(highlights.end() - count),
                              std::make_move_iterator(highlights.end()));
     this->rebuildHighlightMarkers();
+}
+
+void Scrollbar::replaceHighlightsTail(
+    size_t removedFromStart, size_t keep,
+    const std::vector<ScrollbarHighlight> &tail)
+{
+    removedFromStart = std::min(removedFromStart, this->highlights_.size());
+    this->highlights_.erase_begin(removedFromStart);
+    this->highlightOffset_ += static_cast<int64_t>(removedFromStart);
+    this->highlightMarkers_.erase(
+        this->highlightMarkers_.begin(),
+        this->highlightMarkers_.lower_bound(this->highlightOffset_));
+
+    keep = std::min(keep, this->highlights_.size());
+    this->highlights_.erase_end(this->highlights_.size() - keep);
+    this->highlightMarkers_.erase(
+        this->highlightMarkers_.lower_bound(this->highlightOffset_ +
+                                            static_cast<int64_t>(keep)),
+        this->highlightMarkers_.end());
+
+    for (const auto &highlight : tail)
+    {
+        this->addHighlight(highlight);
+    }
+    this->highlightLayerDirty_ = true;
 }
 
 void Scrollbar::clearHighlights()
@@ -453,12 +494,26 @@ void Scrollbar::paintHighlights(QPainter &painter)
         const auto highlightHeight =
             static_cast<int>(std::ceil(std::max(this->scale() * 2.0F, dY)));
         const auto w = this->width();
-        for (const auto &[sequence, highlight] : this->highlightMarkers_)
+        const auto positionOf = [&](int64_t sequence) {
+            return static_cast<int>(
+                dY * static_cast<float>(sequence - this->highlightOffset_));
+        };
+        for (auto it = this->highlightMarkers_.begin();
+             it != this->highlightMarkers_.end(); ++it)
         {
+            const auto &highlight = it->second;
+            const auto y = positionOf(it->first);
+            // In a long history, there are many markers for each pixel. The
+            // next one covers this one if it's drawn at the same position.
+            const auto next = std::next(it);
+            if (next != this->highlightMarkers_.end() &&
+                next->second.getStyle() == highlight.getStyle() &&
+                positionOf(next->first) == y)
+            {
+                continue;
+            }
             auto color = highlight.getColor();
             color.setAlpha(255);
-            const auto y = static_cast<int>(
-                dY * static_cast<float>(sequence - this->highlightOffset_));
             switch (highlight.getStyle())
             {
                 case ScrollbarHighlight::Style::Default:
@@ -473,6 +528,7 @@ void Scrollbar::paintHighlights(QPainter &painter)
             }
         }
         this->highlightLayerDirty_ = false;
+        this->highlightLayerOffset_ = 0;
     }
     painter.drawPixmap(0, 0, this->highlightLayer_);
 }
