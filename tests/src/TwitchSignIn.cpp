@@ -8,6 +8,7 @@
 #include "controllers/channelpoints/ChannelPointsAuth.hpp"
 #include "controllers/channelpoints/ChannelPointsController.hpp"
 #include "mocks/BaseApplication.hpp"
+#include "singletons/WindowManager.hpp"
 #include "Test.hpp"
 
 #include <QCoreApplication>
@@ -43,9 +44,18 @@ class MockApplication : public mock::BaseApplication
 public:
     MockApplication()
         : BaseApplication(SETTINGS_WITH_TOKEN)
+        , windowManager(this->args_, this->paths_, this->settings, this->theme,
+                        this->fonts)
     {
         // Where the channel points log goes.
         this->paths_.miscDirectory = this->settingsDir.path();
+    }
+
+    // These tests run the event loop, which can fire image timers that earlier
+    // tests left behind. Those need the window manager.
+    WindowManager *getWindows() override
+    {
+        return &this->windowManager;
     }
 
     AccountController *getAccounts() override
@@ -58,6 +68,7 @@ public:
         return &this->channelPoints;
     }
 
+    WindowManager windowManager;
     AccountController accounts;
     ChannelPointsController channelPoints;
 };
