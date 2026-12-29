@@ -304,7 +304,10 @@ void assignFrames(std::weak_ptr<Image> weak, QList<Frame> parsed)
                 if (app != nullptr)
                 {
                     recordImageLayoutInvalidation();
-                    app->getWindows()->forceLayoutChannelViews();
+                    // Messages know which images they're waiting for (see
+                    // UnloadedImageCollector), so the others don't have to be
+                    // laid out and drawn again.
+                    app->getWindows()->layoutChannelViews();
                 }
             });
         }
@@ -316,6 +319,20 @@ void assignFrames(std::weak_ptr<Image> weak, QList<Frame> parsed)
 }  // namespace chatterino::detail
 
 namespace chatterino {
+
+UnloadedImageCollector *UnloadedImageCollector::current = nullptr;
+
+UnloadedImageCollector::UnloadedImageCollector(std::vector<ImagePtr> &images)
+    : images_(images)
+    , previous_(std::exchange(UnloadedImageCollector::current, this))
+{
+    assertInGuiThread();
+}
+
+UnloadedImageCollector::~UnloadedImageCollector()
+{
+    UnloadedImageCollector::current = this->previous_;
+}
 
 // IMAGE2
 Image::~Image()
@@ -498,6 +515,29 @@ void Image::load() const
         ImageExpirationPool::instance().addImagePtr(this2->shared_from_this());
 #endif
     }
+
+    if (this->frames_ && this->frames_->empty())
+    {
+        this->usedUnloaded();
+    }
+}
+
+void Image::usedUnloaded() const
+{
+    auto *collector = UnloadedImageCollector::current;
+    // Images that failed to load are empty and stay that way
+    if (collector == nullptr || this->empty_)
+    {
+        return;
+    }
+    auto &images = collector->images_;
+    const auto isThis = [this](const auto &image) {
+        return image.get() == this;
+    };
+    if (std::ranges::none_of(images, isThis))
+    {
+        images.push_back(const_cast<Image *>(this)->shared_from_this());
+    }
 }
 
 qreal Image::scale() const
@@ -537,6 +577,7 @@ int Image::width() const
     }
 
     // No frames loaded, use the expected size
+    this->usedUnloaded();
     return static_cast<int>(this->expectedSize_.width() * this->scale_);
 }
 
@@ -555,6 +596,7 @@ int Image::height() const
     }
 
     // No frames loaded, use the expected size
+    this->usedUnloaded();
     return static_cast<int>(this->expectedSize_.height() * this->scale_);
 }
 
@@ -573,6 +615,7 @@ QSizeF Image::size() const
     }
 
     // No frames loaded, use the expected size
+    this->usedUnloaded();
     return this->expectedSize_.toSizeF() * this->scale_;
 }
 

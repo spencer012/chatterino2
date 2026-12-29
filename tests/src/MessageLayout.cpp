@@ -314,6 +314,53 @@ TEST(ImageLayout, DecodeCompletionsAcrossEventTurnsShareOneInvalidation)
     EXPECT_TRUE(image->loaded());
 }
 
+TEST(ChannelViewHistory, LoadedImagesOnlyLayOutMessagesThatUseThem)
+{
+    MockApplication app;
+    auto wait = [](int milliseconds) {
+        QEventLoop loop;
+        QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    wait(30);
+    auto channel = std::make_shared<Channel>("test", Channel::Type::None, 10);
+    ChannelView view(nullptr);
+    view.setOverrideFlags(MessageElementFlag::Text);
+    view.resize(WIDTH, 400);
+    view.setChannel(channel);
+    // Never actually requested, because the frames are assigned right away
+    auto image = Image::fromUrl({"http://127.0.0.1:1/unloaded.png"});
+    for (int i = 0; i < 4; ++i)
+    {
+        MessageBuilder builder;
+        builder.emplace<TextElement>("text", MessageElementFlag::Text);
+        if (i == 1)
+        {
+            builder.emplace<ImageElement>(image, MessageElementFlag::Text);
+        }
+        channel->addMessage(builder.release(), MessageContext::Original);
+    }
+    view.show();
+    view.grab();
+    // Creating the window manager queues a layout of everything
+    wait(200);
+    app.windowManager.layoutChannelViews();
+    wait(20);
+
+    const auto &layouts = view.getMessagesSnapshot();
+    const auto height = layouts[1]->getHeight();
+    const auto otherHeight = layouts[0]->getHeight();
+    const auto builds = messageLayoutBuildCount();
+    QPixmap pixmap(20, 100);
+    pixmap.fill(Qt::red);
+    detail::assignFrames(image, QList<detail::Frame>{{pixmap, 20}});
+    wait(60);
+    view.grab();
+    EXPECT_EQ(messageLayoutBuildCount(), builds + 1);
+    EXPECT_GT(layouts[1]->getHeight(), height);
+    EXPECT_EQ(layouts[0]->getHeight(), otherHeight);
+}
+
 TEST(ChannelViewHistory, ScrollbarMeasurementsReuseGeometryAndRemainBounded)
 {
     MockApplication app;

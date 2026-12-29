@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <vector>
 
 namespace chatterino {
 
@@ -70,6 +71,30 @@ namespace chatterino {
 class Image;
 using ImagePtr = std::shared_ptr<Image>;
 
+/// While this exists, images that are used before they're loaded are added to
+/// a list. Their users need to be updated once they're loaded.
+///
+/// Only use this in the GUI thread.
+class UnloadedImageCollector
+{
+public:
+    explicit UnloadedImageCollector(std::vector<ImagePtr> &images);
+    ~UnloadedImageCollector();
+
+    UnloadedImageCollector(const UnloadedImageCollector &) = delete;
+    UnloadedImageCollector &operator=(const UnloadedImageCollector &) = delete;
+    UnloadedImageCollector(UnloadedImageCollector &&) = delete;
+    UnloadedImageCollector &operator=(UnloadedImageCollector &&) = delete;
+
+private:
+    friend class Image;
+
+    static UnloadedImageCollector *current;
+
+    std::vector<ImagePtr> &images_;
+    UnloadedImageCollector *previous_;
+};
+
 /// This class is thread safe.
 class Image : public std::enable_shared_from_this<Image>
 {
@@ -112,6 +137,8 @@ private:
     void setPixmap(const QPixmap &pixmap);
     void actuallyLoad();
     void expireFrames();
+    /// Must be called when something depends on the frames, but there are none
+    void usedUnloaded() const;
 
     const Url url_{};
     const qreal scale_{1};

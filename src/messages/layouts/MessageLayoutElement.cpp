@@ -189,6 +189,14 @@ bool ImageLayoutElement::paintAnimated(QPainter &painter, qreal yOffset)
         return false;
     }
 
+    if (!this->image_->loaded())
+    {
+        // It was animated when the message was laid out, but its frames expired
+        // since. They're not drawn into the buffer, so nothing else loads them.
+        this->image_->load();
+        return false;
+    }
+
     if (this->image_->animated())
     {
         if (auto pixmap = this->image_->pixmapOrLoad())
@@ -328,6 +336,13 @@ bool LayeredImageLayoutElement::paintAnimated(QPainter &painter, qreal yOffset)
         auto &img = this->images_[i];
         if (img == nullptr)
         {
+            continue;
+        }
+
+        if (!img->loaded())
+        {
+            // The frames expired since the message was laid out
+            img->load();
             continue;
         }
 

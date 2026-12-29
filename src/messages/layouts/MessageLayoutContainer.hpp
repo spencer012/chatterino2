@@ -29,6 +29,8 @@ enum class TextDirection : uint8_t {
     LTR,
 };
 
+class Image;
+using ImagePtr = std::shared_ptr<Image>;
 class MessageLayoutElement;
 struct Selection;
 struct MessagePaintContext;
@@ -37,6 +39,14 @@ struct MessageLayoutContainer {
     MessageLayoutContainer() = default;
     /// Release detailed geometry while preserving the last measured height.
     void clearLayout();
+
+    /// Images that are used before they're loaded need to be added to this
+    /// (see UnloadedImageCollector). It's cleared by #beginLayout().
+    std::vector<ImagePtr> &unloadedImages();
+
+    /// Returns true if any of #unloadedImages() is loaded by now, in which case
+    /// the message needs to be laid out again.
+    bool hasOutdatedImages() const;
 
     /**
      * Begin the layout process of this message
@@ -379,6 +389,8 @@ private:
 
     std::vector<std::unique_ptr<MessageLayoutElement>> elements_;
     std::vector<MessageLayoutElement *> animatedElements_;
+    /// Images that weren't loaded when they were laid out or painted
+    std::vector<ImagePtr> unloadedImages_;
 
     /**
      * A list of lines covering this message

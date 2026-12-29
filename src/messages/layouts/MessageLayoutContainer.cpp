@@ -5,6 +5,7 @@
 #include "messages/layouts/MessageLayoutContainer.hpp"
 
 #include "Application.hpp"
+#include "messages/Image.hpp"
 #include "messages/layouts/MessageLayoutContext.hpp"
 #include "messages/layouts/MessageLayoutElement.hpp"
 #include "messages/Message.hpp"
@@ -45,6 +46,19 @@ void MessageLayoutContainer::clearLayout()
     decltype(this->animatedElements_){}.swap(this->animatedElements_);
     decltype(this->elements_){}.swap(this->elements_);
     decltype(this->lines_){}.swap(this->lines_);
+    decltype(this->unloadedImages_){}.swap(this->unloadedImages_);
+}
+
+std::vector<ImagePtr> &MessageLayoutContainer::unloadedImages()
+{
+    return this->unloadedImages_;
+}
+
+bool MessageLayoutContainer::hasOutdatedImages() const
+{
+    return std::ranges::any_of(this->unloadedImages_, [](const auto &image) {
+        return image->loaded();
+    });
 }
 
 void MessageLayoutContainer::beginLayout(qreal width, float scale,
@@ -53,6 +67,7 @@ void MessageLayoutContainer::beginLayout(qreal width, float scale,
     this->animatedElements_.clear();
     this->elements_.clear();
     this->lines_.clear();
+    this->unloadedImages_.clear();
 
     this->line_ = 0;
     this->currentX_ = 0;

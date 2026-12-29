@@ -7,6 +7,7 @@
 #include "Application.hpp"
 #include "controllers/highlights/types/AutomodCaughtHighlight.hpp"
 #include "debug/MessageCacheStats.hpp"
+#include "messages/Image.hpp"
 #include "messages/layouts/MessageLayoutContainer.hpp"
 #include "messages/layouts/MessageLayoutContext.hpp"
 #include "messages/layouts/MessageLayoutElement.hpp"
@@ -115,6 +116,9 @@ bool MessageLayout::layout(const MessageLayoutContext &ctx,
     layoutRequired |= this->scale_ != ctx.scale;
     this->scale_ = ctx.scale;
     layoutRequired |= this->imageScale_ != ctx.imageScale;
+
+    // check if an image was loaded
+    layoutRequired |= this->container_ && this->container_->hasOutdatedImages();
     this->imageScale_ = ctx.imageScale;
 
     if (!layoutRequired)
@@ -168,6 +172,7 @@ void MessageLayout::actuallyLayout(const MessageLayoutContext &ctx)
     }
     this->container_->beginLayout(ctx.width, this->scale_, this->imageScale_,
                                   messageFlags);
+    const UnloadedImageCollector collector(this->container_->unloadedImages());
 
     for (const auto &element : this->message_->elements)
     {
@@ -245,6 +250,8 @@ MessagePaintResult MessageLayout::paint(const MessagePaintContext &ctx)
     {
         return result;
     }
+
+    const UnloadedImageCollector collector(this->container_->unloadedImages());
 
     QPixmap *pixmap = this->ensureBuffer(ctx.painter, ctx.canvasWidth,
                                          ctx.messageColors.hasTransparency);
