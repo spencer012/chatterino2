@@ -128,6 +128,22 @@ public:
     mock::EmoteController emotes;
 };
 
+class RecordingChannel : public mock::MockChannel
+{
+public:
+    RecordingChannel()
+        : mock::MockChannel("forsen")
+    {
+    }
+
+    void sendMessage(const QString &message) override
+    {
+        this->sentMessages.append(message);
+    }
+
+    QStringList sentMessages;
+};
+
 class TestSplitInput : public SplitInput
 {
 public:
@@ -529,22 +545,6 @@ TEST_F(SplitInputCompletionTest, EmptyPopupDoesNotBlockSendShortcut)
 
 TEST_F(PopupCycleFixture, CustomSendShortcutWorksWithEmptyPopup)
 {
-    class RecordingChannel : public mock::MockChannel
-    {
-    public:
-        RecordingChannel()
-            : mock::MockChannel("forsen")
-        {
-        }
-
-        void sendMessage(const QString &message) override
-        {
-            this->sentMessages.append(message);
-        }
-
-        QStringList sentMessages;
-    };
-
     this->app.hotkeys.replaceHotkey(
         "send message",
         std::make_shared<Hotkey>(HotkeyCategory::SplitInput, QKeySequence("F6"),
@@ -586,6 +586,56 @@ TEST_F(PopupCycleFixture, CustomSendShortcutWorksWithEmptyPopup)
     EXPECT_EQ(channel->sentMessages,
               (QStringList{"hello", "@zznothingmatches"}));
     EXPECT_TRUE(this->input.getInputText().isEmpty());
+}
+
+TEST_F(PopupCycleFixture, CrowdCopySendsOnEnter)
+{
+    auto channel = std::make_shared<RecordingChannel>();
+    this->setChannel(channel);
+    QApplication::setActiveWindow(&this->split);
+    this->edit()->setFocus();
+    QApplication::processEvents();
+    ASSERT_TRUE(this->edit()->hasFocus());
+
+    this->input.insertText("hello");
+    this->split.setCrowdCopyMode(true);
+    ASSERT_TRUE(this->split.getCrowdCopyMode());
+    ASSERT_EQ(this->input.getInputText(), "hello");
+    // The user can't edit the predicted message
+    EXPECT_TRUE(this->edit()->isReadOnly());
+
+    QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, "\r");
+    QApplication::sendEvent(this->edit(), &press);
+    QApplication::processEvents();
+    EXPECT_EQ(channel->sentMessages, QStringList{"hello"});
+
+    // Crowd Copy continues in the next channel, still without editing
+    this->setChannel(std::make_shared<RecordingChannel>());
+    EXPECT_TRUE(this->split.getCrowdCopyMode());
+    EXPECT_TRUE(this->edit()->isReadOnly());
+
+    this->split.setCrowdCopyMode(false);
+    EXPECT_FALSE(this->edit()->isReadOnly());
+}
+
+TEST_F(PopupCycleFixture, YouTubeIsReadOnly)
+{
+    auto twitch = std::make_shared<RecordingChannel>();
+    this->setChannel(twitch);
+    this->split.setCrowdCopyMode(true);
+    ASSERT_TRUE(this->split.getCrowdCopyMode());
+
+    this->setChannel(std::make_shared<Channel>("@someone",
+                                               Channel::Type::YouTube));
+    EXPECT_FALSE(this->split.getCrowdCopyMode());
+    EXPECT_TRUE(this->edit()->isReadOnly());
+    this->input.insertText("hello");
+    EXPECT_TRUE(this->input.getInputText().isEmpty());
+
+    this->setChannel(twitch);
+    EXPECT_FALSE(this->edit()->isReadOnly());
+    this->input.insertText("hello");
+    EXPECT_EQ(this->input.getInputText(), "hello");
 }
 
 TEST_F(PopupCycleFixture, UsernameSelectionCyclesWithTab)

@@ -741,10 +741,8 @@ PinnedMessageWidget *Split::getPinnedBanner() const
 
 void Split::updateInputPlaceholder()
 {
-    const bool isYouTube =
-        this->getChannel()->getType() == Channel::Type::YouTube;
-    this->input_->ui_.textEdit->setReadOnly(isYouTube);
-    if (isYouTube)
+    this->input_->updateReadOnly();
+    if (this->input_->isReadOnlyChannel())
     {
         this->input_->setPlaceholderText("YouTube chat is read-only");
         return;

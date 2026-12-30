@@ -219,6 +219,9 @@ protected:
     void crowdCopyTick();
     void updateCrowdCopyIndicator();
     bool isCrowdCopySupportedChannel() const;
+    /// Messages can't be sent to this channel at all
+    bool isReadOnlyChannel() const;
+    void updateReadOnly();
     void resetCrowdCopyState();
     void applyCrowdCopyText(const QString &text);
     void startCrowdCopySwitchBuffer(const QString &targetText);

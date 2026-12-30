@@ -639,7 +639,7 @@ void SplitInput::openEmotePopup()
 QString SplitInput::handleSendMessage(const std::vector<QString> &arguments)
 {
     auto c = this->split_->getChannel();
-    if (c == nullptr || this->ui_.textEdit->isReadOnly())
+    if (c == nullptr || this->isReadOnlyChannel())
     {
         return "";
     }
@@ -1671,6 +1671,19 @@ bool SplitInput::isCrowdCopySupportedChannel() const
     return type == Channel::Type::Twitch || type == Channel::Type::TwitchWatching;
 }
 
+bool SplitInput::isReadOnlyChannel() const
+{
+    return this->split_ != nullptr &&
+           this->split_->getChannel()->getType() == Channel::Type::YouTube;
+}
+
+void SplitInput::updateReadOnly()
+{
+    // Crowd Copy only prevents editing. The message can still be sent.
+    this->ui_.textEdit->setReadOnly(this->crowdCopyEnabled_ ||
+                                    this->isReadOnlyChannel());
+}
+
 void SplitInput::resetCrowdCopyState()
 {
     this->crowdCopyInBuffer_ = false;
@@ -1861,7 +1874,7 @@ QString SplitInput::getInputText() const
 
 void SplitInput::insertText(const QString &text)
 {
-    if (this->ui_.textEdit->isReadOnly())
+    if (this->isReadOnlyChannel())
     {
         return;
     }
@@ -2266,7 +2279,7 @@ void SplitInput::setCrowdCopyEnabled(bool enabled)
     }
 
     this->crowdCopyEnabled_ = enabled;
-    this->ui_.textEdit->setReadOnly(enabled);
+    this->updateReadOnly();
     this->updateCrowdCopyIndicator();
 
     if (!enabled)

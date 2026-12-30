@@ -140,7 +140,7 @@ This is a fork of an existing open source project with some custom functionality
      - Initial winner can be immediate; later winner changes require confirmation window plus blank buffer before swap.
      - Prediction loop runs only for visible split tabs and analyzes a capped recent **user-message** count (`crowdCopyMaxMessagesToAnalyze`, default 100), over-fetching the snapshot so ignored events do not consume the cap.
      - The scan walks newest to oldest and stops at the first message older than the time window plus `CrowdCopyEngine::ORDER_SLACK_SECONDS` (5 s). It used to skip old messages and keep going, so every tick (every 50 ms) aged the whole 1,000-message snapshot. Each age check converts a local-time `QDateTime` (`tzset` and `GetTimeZoneInformation` on Windows), which took ~20% of the GUI thread. `tests/src/CrowdCopyEngine.cpp` covers the window and the out-of-order slack.
-     - While chat control is enabled, input is read-only and is cleared on disable.
+     - While chat control is enabled, input is read-only and is cleared on disable. Enter still sends, so never use the text box's `isReadOnly()` to block sending; `SplitInput::isReadOnlyChannel()` is for channels that can't be sent to (YouTube).
      - `Ctrl+R` and chat control are mutually exclusive; reverse search activation is swallowed while chat control is on.
      - Reverse search now toggles closed on repeated `Ctrl+R`, with explicit handling to avoid shortcut routing issues.
      - One-time completion popup suppression is applied for initial autofill so Enter send is not interrupted.
