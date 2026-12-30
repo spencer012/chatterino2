@@ -608,6 +608,15 @@ set(SOURCE_FILES
         providers/twitch/api/Helix.cpp
         providers/twitch/api/Helix.hpp
 
+        providers/youtube/YouTubeChannel.cpp
+        providers/youtube/YouTubeChannel.hpp
+        providers/youtube/YouTubeChatParser.cpp
+        providers/youtube/YouTubeChatParser.hpp
+        providers/youtube/YouTubeMessageBuilder.cpp
+        providers/youtube/YouTubeMessageBuilder.hpp
+        providers/youtube/YouTubeSource.cpp
+        providers/youtube/YouTubeSource.hpp
+
         singletons/CrashHandler.cpp
         singletons/CrashHandler.hpp
         singletons/FileLogger.cpp
@@ -850,6 +859,8 @@ set(SOURCE_FILES
         widgets/dialogs/UserInfoPopup.hpp
         widgets/dialogs/WelcomeDialog.cpp
         widgets/dialogs/WelcomeDialog.hpp
+        widgets/dialogs/YouTubeUserPopup.cpp
+        widgets/dialogs/YouTubeUserPopup.hpp
         widgets/dialogs/switcher/NewPopupItem.cpp
         widgets/dialogs/switcher/NewPopupItem.hpp
         widgets/dialogs/switcher/NewTabItem.cpp

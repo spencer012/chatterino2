@@ -8,6 +8,7 @@
 #include "common/QLogging.hpp"
 #include "controllers/hotkeys/HotkeyController.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "singletons/Fonts.hpp"
 #include "singletons/Theme.hpp"
 #include "widgets/helper/SizedNotebook.hpp"
@@ -175,6 +176,7 @@ SelectChannelDialog::SelectChannelDialog(QWidget *parent)
     layout->addStretch(1);
 
     ui.notebook->addPage(ui.twitchPage, "Twitch");
+    this->addYouTubePage();
 
     auto *buttonBox =
         new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -193,8 +195,52 @@ SelectChannelDialog::SelectChannelDialog(QWidget *parent)
     this->themeChangedEvent();
 }
 
+void SelectChannelDialog::addYouTubePage()
+{
+    auto &ui = this->ui_;
+    ui.youTubePage = new QWidget;
+    auto *layout = new QVBoxLayout(ui.youTubePage);
+
+    auto *channelLabel = new QLabel(
+        "Channel or stream: a handle like @name, or any link to it. A channel "
+        "shows whatever is live there and waits for the next stream.");
+    channelLabel->setWordWrap(true);
+    layout->addWidget(channelLabel);
+    ui.youTubeChannel = new QLineEdit;
+    layout->addWidget(ui.youTubeChannel);
+
+    ui.youTubeError =
+        new QLabel("That's not a YouTube handle, channel ID or link.");
+    // The dialog doesn't grow when this is shown
+    auto errorPolicy = ui.youTubeError->sizePolicy();
+    errorPolicy.setRetainSizeWhenHidden(true);
+    ui.youTubeError->setSizePolicy(errorPolicy);
+    ui.youTubeError->hide();
+    layout->addWidget(ui.youTubeError);
+    QObject::connect(ui.youTubeChannel, &QLineEdit::textEdited, ui.youTubeError,
+                     &QWidget::hide);
+
+    auto *emotesLabel = new QLabel(
+        "Show the BTTV, FFZ and 7TV emotes of this Twitch channel (optional):");
+    emotesLabel->setWordWrap(true);
+    layout->addWidget(emotesLabel);
+    ui.youTubeEmotes = new QLineEdit;
+    layout->addWidget(ui.youTubeEmotes);
+
+    layout->addStretch(1);
+    ui.notebook->addPage(ui.youTubePage, "YouTube");
+}
+
 void SelectChannelDialog::ok()
 {
+    if (this->ui_.notebook->getSelectedPage() == this->ui_.youTubePage &&
+        !YouTubeSource::fromUserInput(this->ui_.youTubeChannel->text()))
+    {
+        this->ui_.youTubeError->show();
+        this->ui_.youTubeChannel->setFocus();
+        return;
+    }
+
     // accept and close
     this->hasSelectedChannel_ = true;
     this->close();
@@ -245,6 +291,17 @@ void SelectChannelDialog::setSelectedChannel(
             this->ui_.automod->setFocus();
         }
         break;
+        case Channel::Type::YouTube: {
+            const auto youTube =
+                std::dynamic_pointer_cast<YouTubeChannel>(channel);
+            assert(youTube);
+            this->ui_.youTubeChannel->setText(youTube->source().userInput());
+            this->ui_.youTubeEmotes->setText(youTube->twitchEmoteChannel());
+            this->ui_.notebook->select(this->ui_.youTubePage);
+            this->ui_.youTubeChannel->setFocus();
+            this->ui_.youTubeChannel->selectAll();
+        }
+        break;
         default: {
             this->ui_.channel->setChecked(true);
         }
@@ -258,6 +315,20 @@ IndirectChannel SelectChannelDialog::getSelectedChannel() const
     if (!this->hasSelectedChannel_)
     {
         return this->selectedChannel_;
+    }
+
+    if (this->ui_.notebook->getSelectedPage() == this->ui_.youTubePage)
+    {
+        const auto source =
+            YouTubeSource::fromUserInput(this->ui_.youTubeChannel->text());
+        if (!source)
+        {
+            return this->selectedChannel_;
+        }
+        auto channel = YouTubeChannel::getOrCreate(*source);
+        channel->setTwitchEmoteChannel(
+            this->ui_.youTubeEmotes->text().trimmed().toLower());
+        return ChannelPtr(channel);
     }
 
     if (this->ui_.channel->isChecked())
@@ -411,6 +482,8 @@ void SelectChannelDialog::scaleChangedEvent(float newScale)
         getApp()->getFonts()->getFont(FontStyle::UiMedium, this->scale());
 
     ui.channelName->setFont(uiFont);
+    ui.youTubeChannel->setFont(uiFont);
+    ui.youTubeEmotes->setFont(uiFont);
 }
 
 void SelectChannelDialog::addShortcuts()

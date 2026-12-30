@@ -90,6 +90,11 @@ private:
 
         SizedNotebook *notebook;
         QWidget *twitchPage;
+
+        QWidget *youTubePage;
+        QLineEdit *youTubeChannel;
+        QLabel *youTubeError;
+        QLineEdit *youTubeEmotes;
     } ui_{};
 
     EventFilter tabFilter_;
@@ -98,6 +103,7 @@ private:
     bool hasSelectedChannel_ = false;
 
     void ok();
+    void addYouTubePage();
     friend class EventFilter;
 
     void addShortcuts() override;

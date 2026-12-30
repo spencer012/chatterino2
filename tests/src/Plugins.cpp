@@ -962,7 +962,8 @@ TEST_F(PluginTest, ChannelType)
                          "TwitchLive,"
                          "TwitchMentions,"
                          "TwitchWatching,"
-                         "TwitchWhispers";
+                         "TwitchWhispers,"
+                         "YouTube";
 
     std::string got = (*this->lua)["out"];
     ASSERT_EQ(got, VALUES);

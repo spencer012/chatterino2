@@ -28,6 +28,7 @@
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "singletons/Resources.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/StreamerMode.hpp"
@@ -45,6 +46,7 @@
 #include "widgets/dialogs/ReplyThreadPopup.hpp"
 #include "widgets/dialogs/SettingsDialog.hpp"
 #include "widgets/dialogs/UserInfoPopup.hpp"
+#include "widgets/dialogs/YouTubeUserPopup.hpp"
 #include "widgets/helper/ScrollbarHighlight.hpp"
 #include "widgets/helper/SearchPopup.hpp"
 #include "widgets/Notebook.hpp"
@@ -3244,6 +3246,11 @@ void ChannelView::mouseReleaseEvent(QMouseEvent *event)
                         QDesktopServices::openUrl(
                             QUrl(u"https://www.twitch.tv/" % userName));
                         break;
+                    case Channel::Type::YouTube:
+                        QDesktopServices::openUrl(
+                            QUrl(u"https://www.youtube.com/channel/" %
+                                 layout->getMessage()->userID));
+                        break;
                     case Channel::Type::TwitchMentions:
                         openTwitchUsercard(layout->getMessage()->channelName,
                                            userName);
@@ -3926,6 +3933,13 @@ void ChannelView::showUserInfoPopup(const QString &userName,
         return;
     }
 
+    if (auto youTube = std::dynamic_pointer_cast<YouTubeChannel>(
+            this->effectiveSourceChannel()))
+    {
+        YouTubeUserPopup::showAtCursor(userName, youTube, this->split_);
+        return;
+    }
+
     auto *userPopup =
         new UserInfoPopup(getSettings()->autoCloseUserPopup, this->split_);
 
@@ -3947,6 +3961,7 @@ bool ChannelView::mayContainMessage(const MessagePtr &message)
         case Channel::Type::Direct:
         case Channel::Type::Twitch:
         case Channel::Type::TwitchWatching:
+        case Channel::Type::YouTube:
             // XXX: system messages may not have the channel set
             return message->flags.has(MessageFlag::System) ||
                    this->channel()->getName() == message->channelName;

@@ -8,6 +8,7 @@
 #include "common/QLogging.hpp"
 #include "debug/AssertInGuiThread.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "util/Backup.hpp"
 #include "util/QMagicEnumTagged.hpp"
 #include "widgets/Window.hpp"
@@ -164,6 +165,13 @@ IndirectChannel SplitDescriptor::decodeChannel() const
             return getApp()->getTwitch()->getAutomodChannel();
         case Channel::Type::Misc:
             return getApp()->getTwitch()->getChannelOrEmpty(this->channelName_);
+        case Channel::Type::YouTube:
+            if (const auto source =
+                    YouTubeSource::fromChannelName(this->channelName_))
+            {
+                return ChannelPtr(YouTubeChannel::getOrCreate(*source));
+            }
+            break;
 
         case Channel::Type::None:
         case Channel::Type::Direct:
@@ -181,6 +189,7 @@ void SplitDescriptor::setChannel(const IndirectChannel &chan)
     {
         case Channel::Type::Twitch:
         case Channel::Type::Misc:
+        case Channel::Type::YouTube:
             this->channelName_ = chan.get()->getName();
             break;
 

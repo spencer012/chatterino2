@@ -54,6 +54,7 @@ c2.ChannelType = {
     TwitchAutomod = {}, ---@type c2.ChannelType.TwitchAutomod
     TwitchEnd = {}, ---@type c2.ChannelType.TwitchEnd
     Misc = {}, ---@type c2.ChannelType.Misc
+    YouTube = {}, ---@type c2.ChannelType.YouTube
 }
 
 -- End src/common/Channel.hpp

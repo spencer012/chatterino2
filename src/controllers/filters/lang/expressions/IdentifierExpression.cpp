@@ -10,7 +10,6 @@
 #include "messages/Message.hpp"
 #include "messages/MessageFlag.hpp"
 #include "providers/twitch/TwitchBadge.hpp"
-#include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
 
 #include <QString>
@@ -244,12 +243,7 @@ const AccessorMap &accessorMap()
             {
                 Type::Bool,
                 [](RunContext ctx) {
-                    auto *tc = dynamic_cast<TwitchChannel *>(ctx.channel);
-                    if (tc)
-                    {
-                        return tc->isLive();
-                    }
-                    return false;
+                    return ctx.channel != nullptr && ctx.channel->isLive();
                 },
             },
         },

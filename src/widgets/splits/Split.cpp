@@ -18,6 +18,7 @@
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchCommon.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "singletons/Fonts.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/Theme.hpp"
@@ -740,6 +741,15 @@ PinnedMessageWidget *Split::getPinnedBanner() const
 
 void Split::updateInputPlaceholder()
 {
+    const bool isYouTube =
+        this->getChannel()->getType() == Channel::Type::YouTube;
+    this->input_->ui_.textEdit->setReadOnly(isYouTube);
+    if (isYouTube)
+    {
+        this->input_->setPlaceholderText("YouTube chat is read-only");
+        return;
+    }
+
     if (!this->getChannel()->isTwitchChannel())
     {
         return;
@@ -1455,6 +1465,10 @@ void Split::openInBrowser()
     {
         openStreamUrl("https://www.twitch.tv/" + twitchChannel->getName());
     }
+    else if (auto *youTube = dynamic_cast<YouTubeChannel *>(channel.get()))
+    {
+        openStreamUrl(youTube->url().toString());
+    }
 }
 
 void Split::openWhispersInBrowser()
@@ -1478,6 +1492,11 @@ void Split::openBrowserChat()
         QDesktopServices::openUrl(
             QUrl(TWITCH_CHAT_URL.arg(twitchChannel->getName())));
     }
+    else if (auto *youTube = dynamic_cast<YouTubeChannel *>(channel.get());
+             youTube && !youTube->chatUrl().isEmpty())
+    {
+        QDesktopServices::openUrl(youTube->chatUrl());
+    }
 }
 
 void Split::openModViewInBrowser()
@@ -1493,6 +1512,12 @@ void Split::openModViewInBrowser()
 
 void Split::openInStreamlink()
 {
+    const auto channel = this->getChannel();
+    if (auto *youTube = dynamic_cast<YouTubeChannel *>(channel.get()))
+    {
+        this->openChannelInStreamlink(youTube->url().toString());
+        return;
+    }
     this->openChannelInStreamlink(this->getChannel()->getName());
 }
 

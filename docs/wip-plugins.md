@@ -280,6 +280,7 @@ names may change, do not count on them. It has the following keys:
 - `TwitchEnd`
 - `Irc`
 - `Misc`
+- `YouTube`
 
 #### `Channel`
 

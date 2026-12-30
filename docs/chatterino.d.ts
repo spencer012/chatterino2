@@ -22,6 +22,7 @@ declare namespace c2 {
         TwitchLive,
         TwitchAutomod,
         Misc,
+        YouTube,
     }
 
     interface IWeakResource {

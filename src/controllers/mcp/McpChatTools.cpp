@@ -16,6 +16,7 @@
 #include "providers/twitch/TwitchBadge.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "singletons/Settings.hpp"
 
 #include <QCoreApplication>
@@ -94,6 +95,16 @@ QJsonObject channelToJson(const ChannelPtr &channel)
             o.insert("uptime", status->uptime);
         }
     }
+    else if (auto *youTube = dynamic_cast<YouTubeChannel *>(channel.get()))
+    {
+        o.insert("platform", "youtube");
+        o.insert("displayName", youTube->getDisplayName());
+        o.insert("live", youTube->isLive());
+        if (!youTube->video().title.isEmpty())
+        {
+            o.insert("title", youTube->video().title);
+        }
+    }
     return o;
 }
 
@@ -129,6 +140,10 @@ ChannelPtr findChannel(const QString &rawName)
     {
         return twitch->getLiveChannel();
     }
+    if (const auto source = YouTubeSource::fromChannelName(name))
+    {
+        return YouTubeChannel::find(source->channelName());
+    }
     auto channel = twitch->getChannelOrEmpty(name);
     if (!channel || channel->isEmpty())
     {
@@ -151,6 +166,10 @@ std::vector<ChannelPtr> channelsFor(const QString &name)
     getApp()->getTwitch()->forEachChannel([&](const ChannelPtr &channel) {
         out.push_back(channel);
     });
+    for (const auto &channel : YouTubeChannel::all())
+    {
+        out.push_back(channel);
+    }
     return out;
 }
 
@@ -374,7 +393,9 @@ std::vector<Tool> makeChatTools()
         .name = "list_channels",
         .description =
             "List the open Twitch channels with how many messages are loaded, "
-            "live status and whether you are a moderator there.",
+            "live status and whether you are a moderator there. YouTube "
+            "channels have \"platform\": \"youtube\" and names like "
+            "\"@handle\".",
         .inputSchema = schema::object({}),
         .run =
             [](const QJsonObject & /*args*/, const ToolDone &done) {

@@ -639,7 +639,7 @@ void SplitInput::openEmotePopup()
 QString SplitInput::handleSendMessage(const std::vector<QString> &arguments)
 {
     auto c = this->split_->getChannel();
-    if (c == nullptr)
+    if (c == nullptr || this->ui_.textEdit->isReadOnly())
     {
         return "";
     }
@@ -1861,6 +1861,10 @@ QString SplitInput::getInputText() const
 
 void SplitInput::insertText(const QString &text)
 {
+    if (this->ui_.textEdit->isReadOnly())
+    {
+        return;
+    }
     this->ui_.textEdit->insertPlainText(text);
 }
 

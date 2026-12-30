@@ -18,6 +18,7 @@
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/StreamerMode.hpp"
 #include "singletons/Theme.hpp"
@@ -663,6 +664,22 @@ std::unique_ptr<QMenu> SplitHeader::createMainMenu()
         }
     }
 
+    if (this->split_->getChannel()->getType() == Channel::Type::YouTube)
+    {
+        menu->addAction(
+            OPEN_IN_BROWSER,
+            h->getDisplaySequence(HotkeyCategory::Split, "openInBrowser"),
+            this->split_, &Split::openInBrowser);
+        menu->addAction(
+            OPEN_CHAT_IN_BROWSER,
+            h->getDisplaySequence(HotkeyCategory::Split, "openChatInBrowser"),
+            this->split_, &Split::openBrowserChat);
+        menu->addAction(
+            OPEN_IN_STREAMLINK,
+            h->getDisplaySequence(HotkeyCategory::Split, "openInStreamlink"),
+            this->split_, &Split::openInStreamlink);
+    }
+
     menu->addAction(
         "Followed channels",
         h->getDisplaySequence(HotkeyCategory::Window, "openFollowedChannels"),
@@ -1084,6 +1101,13 @@ void SplitHeader::handleChannelChanged()
     }
     else
     {
+        if (auto *youTube = dynamic_cast<YouTubeChannel *>(channel.get()))
+        {
+            this->channelConnections_.managedConnect(
+                youTube->statusChanged, [this] {
+                    this->updateChannelText();
+                });
+        }
         this->updatePinButton();
     }
 }
@@ -1200,6 +1224,12 @@ void SplitHeader::updateChannelText()
         {
             this->tooltipText_ = formatOfflineTooltip(*streamStatus);
         }
+    }
+    else if (auto *youTube = dynamic_cast<YouTubeChannel *>(channel.get()))
+    {
+        this->isLive_ = youTube->isLive();
+        this->tooltipText_ = youTube->tooltip();
+        title += youTube->titleSuffix();
     }
 
     if (!title.isEmpty() && !this->split_->getFilters().empty())

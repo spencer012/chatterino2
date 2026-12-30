@@ -59,6 +59,8 @@ public:
         TwitchEnd,
         /// Misc
         Misc,
+        /// Live chat on YouTube (YouTubeChannel)
+        YouTube,
     };
 
     explicit Channel(const QString &name, Type type,
@@ -276,6 +278,8 @@ constexpr std::optional<std::string_view> qmagicenumSerializedName(
             return "live";
         case Type::Misc:
             return "misc";
+        case Type::YouTube:
+            return "youtube";
 
         case Type::None:
         case Type::Direct:

@@ -14,6 +14,7 @@
 #include "controllers/hotkeys/HotkeyController.hpp"
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/StreamerMode.hpp"
 #include "singletons/Theme.hpp"
@@ -558,8 +559,17 @@ void Window::addShortcuts()
                  splitContainer = this->notebook_->getOrAddSelectedPage();
              }
              Split *split = new Split(splitContainer);
-             split->setChannel(
-                 getApp()->getTwitch()->getOrAddChannel(si.channelName));
+             if (const auto source =
+                     YouTubeSource::fromChannelName(si.channelName))
+             {
+                 split->setChannel(
+                     ChannelPtr(YouTubeChannel::getOrCreate(*source)));
+             }
+             else
+             {
+                 split->setChannel(
+                     getApp()->getTwitch()->getOrAddChannel(si.channelName));
+             }
              split->setFilters(si.filters);
              splitContainer->insertSplit(split);
              splitContainer->setSelected(split);
