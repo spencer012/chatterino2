@@ -295,6 +295,8 @@ void SelectChannelDialog::setSelectedChannel(
             const auto youTube =
                 std::dynamic_pointer_cast<YouTubeChannel>(channel);
             assert(youTube);
+            // The default when switching to the Twitch page
+            this->ui_.channel->setChecked(true);
             this->ui_.youTubeChannel->setText(youTube->source().userInput());
             this->ui_.youTubeEmotes->setText(youTube->twitchEmoteChannel());
             this->ui_.notebook->select(this->ui_.youTubePage);
