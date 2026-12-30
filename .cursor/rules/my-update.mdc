@@ -516,3 +516,10 @@ This is a fork of an existing open source project with some custom functionality
      - Super Chats start with `[Super Chat] <amount>` in the message text, for filters and highlights.
      - An older build that opens the same profile doesn't know these splits and drops them when it saves the layout.
      - Sending isn't supported. It should use the official YouTube Data API, separate from reading.
+
+22. **Requests can't get stuck silently**
+   - **Bug 1**: The timeout of a `NetworkRequest` only started once the request was sent. A request stuck before that (e.g. in the TLS handshake) never called `onError` or `finally`. There's now a second limit until the request is sent: the timeout + 30 s, or `NetworkRequest::sendTimeout`. The normal timeout still starts when the request is sent, so waiting for other requests to the same host doesn't count.
+   - **Bug 2**: After a timeout, upstream calls `QNetworkAccessManager::clearConnectionCache()` (#7150). In Qt 6.10 this stops the thread that handles all running requests, so every other running request was lost without a callback. `NetworkManager::replaceAccessManager()` now uses a new access manager for further requests and keeps the old one until its requests are done.
+   - **Files Modified**: `src/common/network/NetworkManager.hpp/.cpp`, `NetworkTask.cpp`, `NetworkRequest.hpp/.cpp`, `NetworkPrivate.hpp`; `YouTubeChannel.cpp` uses a shorter `sendTimeout`.
+   - **Tests**: `tests/src/NetworkTimeout.cpp`. They use local servers and don't need `httpbox`.
+   - **Limits**: Requests without a timeout still have no limit at all.
