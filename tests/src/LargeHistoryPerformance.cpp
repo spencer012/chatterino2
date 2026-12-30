@@ -112,7 +112,7 @@ MessagePtrMut makeMessage(size_t i)
 MessagePtrMut makeTimeout(size_t user, const QDateTime &time)
 {
     MessageBuilder builder;
-    builder->timeoutUser = QString("user%1").arg(user);
+    builder->targetUser = QString("user%1").arg(user);
     builder->timestamp = time;
     builder->flags.set(MessageFlag::Timeout, MessageFlag::System,
                        MessageFlag::DoNotTriggerNotification);

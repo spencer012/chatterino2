@@ -94,7 +94,7 @@ MessagePtrMut makeSystem(int id)
     builder->timestamp = QDateTime::currentDateTime();
     if (id % 2 == 0)
     {
-        builder->timeoutUser = QString("user%1").arg(id % 40);
+        builder->targetUser = QString("user%1").arg(id % 40);
     }
     builder.emplace<TextElement>("system", MessageElementFlag::Text);
     return builder.release();
@@ -181,7 +181,7 @@ void expectConsistent(Channel &channel, ChannelView &view)
         const auto login = QString("useR%1").arg(user);
         const auto isAbout = [&](const MessagePtr &msg) {
             return msg->loginName.compare(login, Qt::CaseInsensitive) == 0 ||
-                   msg->timeoutUser.compare(login, Qt::CaseInsensitive) == 0;
+                   msg->targetUser.compare(login, Qt::CaseInsensitive) == 0;
         };
         std::vector<MessagePtr> expected;
         std::ranges::copy_if(messages, std::back_inserter(expected), isAbout);
@@ -319,7 +319,7 @@ TEST(LargeHistory, TimeoutDisablesEveryMessageOfTheUser)
         {
             const auto now = QDateTime::currentDateTime();
             auto timeout = std::make_shared<Message>();
-            timeout->timeoutUser = "User3";
+            timeout->targetUser = "User3";
             timeout->flags.set(MessageFlag::Timeout);
             timeout->timestamp = now;
             channel.addOrReplaceTimeout(timeout, now);

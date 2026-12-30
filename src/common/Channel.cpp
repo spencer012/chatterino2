@@ -63,7 +63,7 @@ uint32_t userTag(const Message &message)
 {
     // Moderation messages name their target. Some subscription messages only
     // have the user in their text.
-    if (!message.timeoutUser.isEmpty() ||
+    if (!message.targetUser.isEmpty() ||
         (message.loginName.isEmpty() &&
          message.flags.has(MessageFlag::Subscription)))
     {
@@ -291,7 +291,7 @@ void Channel::addSystemMessage(const QString &contents,
 
 void Channel::addOrReplaceTimeout(MessagePtr message, const QDateTime &now)
 {
-    const auto user = message->timeoutUser;
+    const auto user = message->targetUser;
     MessagePtr pending;
     const auto recent = this->getMessageSnapshot(20);
     const auto recentStart = this->messages_.size() - recent.size();
