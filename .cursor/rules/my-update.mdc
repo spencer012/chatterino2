@@ -482,3 +482,37 @@ This is a fork of an existing open source project with some custom functionality
      - Large replies as JSON number lists over non-persistent connections made `llama-server` drop the connection. Batches of at most 64 texts, base64 and keep-alive avoid that.
      - Antivirus programs may flag `llama-server.exe` (unsigned). The search then falls back to OpenRouter.
      - A wrong key, missing credits or a used-up limit stops adding emotes and is shown in the popup; it's tried again the next time the popup opens.
+
+21. **YouTube live chat (read-only splits)**
+   - **Feature**: A split can show the live chat of a YouTube channel or of one stream. "Change channel" has a "YouTube" tab that takes a handle, a channel ID or any link to a channel, stream or popout chat. A channel split connects to whatever is live there and waits for the next stream when it ends. Highlights, ignores, nicknames, filters, search, logs, user colors and MCP tools work like in Twitch splits.
+   - **User card**: Clicking a name opens a small card with avatar, channel ID, roles, notes and all loaded messages of that person. Middle click opens their channel.
+   - **Emotes**: Global BTTV/FFZ/7TV emotes always work. The dialog can also take a Twitch channel whose emotes are shown. This is saved per YouTube channel in `/youtube/twitchEmotes/<channel name>` and needs a Twitch login (to look up the user ID).
+   - **How it reads chat**: Through the undocumented API of youtube.com ("Innertube"), without an account or key. It can change at any time; everything that depends on it is in `YouTubeChatParser` and the requests in `YouTubeChannel.cpp`.
+     1. `navigation/resolve_url` with `<channel>/live` returns the current video, or the channel if nothing is live, or 404 for unknown handles.
+     2. `player` returns title, channel, live/upcoming and the start time. Repeated every 60 seconds.
+     3. The popout chat page (`/live_chat?is_popout=1`) has the token of "Live chat" (all messages; the page itself starts with "Top chat"). Only this request needs a browser's User-Agent.
+     4. `live_chat/get_live_chat` returns about 75 older messages first, then new ones. Asked every 1.5 seconds, up to every 3 seconds while nothing is said.
+   - **Files Added**:
+     - `src/providers/youtube/YouTubeSource.hpp/.cpp` - What a split follows, parsing of user input, channel names.
+     - `src/providers/youtube/YouTubeChatParser.hpp/.cpp` - JSON to plain structs, no side effects.
+     - `src/providers/youtube/YouTubeMessageBuilder.hpp/.cpp` - Chat item to `Message`.
+     - `src/providers/youtube/YouTubeChannel.hpp/.cpp` - The channel: connecting, polling, deletions, emotes. Open channels are found with `getOrCreate`, `find` and `all`; `Application` doesn't know about them.
+     - `src/widgets/dialogs/YouTubeUserPopup.hpp/.cpp` - The user card.
+     - `tests/src/YouTube.cpp` - Tests with made-up data.
+   - **Files Modified** (small hooks, so that merging upstream changes stays easy):
+     - `src/common/Channel.hpp` - `Type::YouTube` ("youtube" in window layouts). `docs/` and `tests/src/Plugins.cpp` list it for plugins.
+     - `src/common/WindowDescriptors.cpp`, `src/widgets/Window.cpp` - Restoring splits.
+     - `src/widgets/dialogs/SelectChannelDialog.hpp/.cpp` - The tab.
+     - `src/widgets/helper/ChannelView.cpp` - User card, middle click, go to message.
+     - `src/widgets/splits/Split.cpp`, `SplitHeader.cpp`, `SplitInput.cpp` - Read-only input, title, tooltip, menu.
+     - `src/controllers/filters/lang/expressions/IdentifierExpression.cpp` - `channel.live` works for every channel.
+     - `src/controllers/mcp/McpChatTools.cpp` - Lists and finds YouTube channels.
+     - `src/common/QLogging.hpp/.cpp` - Log category `chatterino.youtube`.
+   - **Behavior Notes**:
+     - Channel names are `@handle`, `yt-channel-UC...` or `yt-video-<id>`. They always have a character that Twitch logins can't have, so a streamer's Twitch and YouTube channels are never mixed up. Use `isYouTubeChannelName(message->channelName)` to tell messages apart.
+     - `loginName` is the handle without "@" (or the channel ID if there's none), `userID` the YouTube channel ID. The Twitch block list isn't applied.
+     - Highlighted messages mark the tab and play sounds but aren't added to `/mentions`, where everything assumes Twitch.
+     - Messages that YouTube holds for review arrive as placeholders and are shown once they're approved.
+     - Super Chats start with `[Super Chat] <amount>` in the message text, for filters and highlights.
+     - An older build that opens the same profile doesn't know these splits and drops them when it saves the layout.
+     - Sending isn't supported. It should use the official YouTube Data API, separate from reading.
