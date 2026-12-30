@@ -68,7 +68,14 @@ public:
                           const QVariant &value) &&;
     NetworkRequest headerList(
         const std::vector<std::pair<QByteArray, QByteArray>> &headers) &&;
+    /// Fail if there's no complete response `ms` after sending the request
     NetworkRequest timeout(int ms) &&;
+    /// Fail if the request wasn't sent after `ms`. This includes connecting and
+    /// waiting for other requests to the same host.
+    ///
+    /// Requests with a timeout have a limit by default. This has no effect on
+    /// requests without a timeout.
+    NetworkRequest sendTimeout(int ms) &&;
     NetworkRequest concurrent() &&;
     NetworkRequest multiPart(QHttpMultiPart *payload) &&;
     /**

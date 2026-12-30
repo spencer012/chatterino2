@@ -57,6 +57,9 @@ public:
     /// By default, there's no explicit timeout for the request.
     /// To set a timeout, use NetworkRequest's timeout method
     std::optional<std::chrono::milliseconds> timeout{};
+    /// The time until the request must be sent. Only used if there's a timeout.
+    /// By default, this is a bit longer than the timeout.
+    std::optional<std::chrono::milliseconds> sendTimeout{};
 #ifndef NDEBUG
     bool ignoreSslErrors = false;  // for local eventsub
 #endif

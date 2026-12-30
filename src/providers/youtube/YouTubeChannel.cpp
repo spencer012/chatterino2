@@ -85,7 +85,8 @@ NetworkRequest makeRequest(const QString &endpoint, QJsonObject body,
                                endpoint % u"?prettyPrint=false"),
                           NetworkRequestType::Post)
         .json(body)
-        .timeout(REQUEST_TIMEOUT_MS);
+        .timeout(REQUEST_TIMEOUT_MS)
+        .sendTimeout(REQUEST_TIMEOUT_MS);
 }
 
 std::chrono::milliseconds retryDelay(unsigned failures)
@@ -443,6 +444,7 @@ void YouTubeChannel::loadChatPage()
         .header("User-Agent", BROWSER_USER_AGENT)
         .header("Accept-Language", "en")
         .timeout(REQUEST_TIMEOUT_MS)
+        .sendTimeout(REQUEST_TIMEOUT_MS)
         .onSuccess(this->guarded([](auto &self, const NetworkResult &result) {
             const auto page = parseChatPage(result.getData());
             if (!page.clientVersion.isEmpty())

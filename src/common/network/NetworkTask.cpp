@@ -17,6 +17,20 @@
 #include <QNetworkReply>
 #include <QtConcurrent>
 
+#include <chrono>
+
+namespace {
+
+using namespace std::chrono_literals;
+
+/// How much longer than its timeout a request may take until it's sent.
+///
+/// This matches the time Qt waits for a connection. Qt has no limit for the TLS
+/// handshake.
+constexpr std::chrono::milliseconds DEFAULT_EXTRA_SEND_TIMEOUT = 30s;
+
+}  // namespace
+
 namespace chatterino::network::detail {
 
 NetworkTask::NetworkTask(std::shared_ptr<NetworkData> &&data)
@@ -44,15 +58,25 @@ void NetworkTask::run()
     const auto &timeout = this->data_->timeout;
     if (timeout.has_value())
     {
-        QObject::connect(this->reply_, &QNetworkReply::requestSent, this,
-                         [this]() {
-                             const auto &timeout = this->data_->timeout;
-                             this->timer_ = new QTimer(this);
-                             this->timer_->setSingleShot(true);
-                             this->timer_->start(timeout.value());
-                             QObject::connect(this->timer_, &QTimer::timeout,
-                                              this, &NetworkTask::timeout);
-                         });
+        this->timer_ = new QTimer(this);
+        this->timer_->setSingleShot(true);
+        QObject::connect(this->timer_, &QTimer::timeout, this,
+                         &NetworkTask::timeout);
+
+        // The timeout only starts once the request is sent, because it might
+        // have to wait for other requests to the same host. A request that's
+        // stuck before that (e.g. in the TLS handshake) is never sent, so
+        // there's a separate limit until then.
+        this->timer_->start(this->data_->sendTimeout.value_or(
+            *timeout + DEFAULT_EXTRA_SEND_TIMEOUT));
+        QObject::connect(
+            this->reply_, &QNetworkReply::requestSent, this,
+            [this] {
+                this->timer_->start(*this->data_->timeout);
+            },
+            // This is emitted again for redirects. The timeout covers all of
+            // them.
+            Qt::SingleShotConnection);
     }
 
     QObject::connect(this->reply_, &QNetworkReply::finished, this,
@@ -200,14 +224,20 @@ void NetworkTask::timeout()
     // a timeout and no indication that they were probably never delivered
     // to the remote server.
     //
-    // Calling clearConnectionCache() removes all connections from cache,
-    // forcing QNetworkAccessManager internals to open up a new healthy
-    // connection.
-    //
     // Since we have no good way of detecting if the request timed out because
-    // of a stuck connection, clearing the connection cache on every timeout
-    // seems like the only way how to reliably recover from such a situation.
-    NetworkManager::accessManager->clearConnectionCache();
+    // of a stuck connection, using new connections after every timeout seems
+    // like the only way how to reliably recover from such a situation.
+    //
+    // QNetworkAccessManager::clearConnectionCache() would do this too, but it
+    // stops the thread that handles all running requests. They'd never finish
+    // and never emit an error.
+    //
+    // If this request didn't use the current access manager, then an earlier
+    // timeout already replaced it.
+    if (this->reply_->manager() == NetworkManager::accessManager)
+    {
+        NetworkManager::replaceAccessManager();
+    }
 
     this->data_->emitError({NetworkResult::NetworkError::TimeoutError, {}, {}});
     this->data_->emitFinally();

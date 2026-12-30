@@ -126,6 +126,12 @@ NetworkRequest NetworkRequest::timeout(int ms) &&
     return std::move(*this);
 }
 
+NetworkRequest NetworkRequest::sendTimeout(int ms) &&
+{
+    this->data->sendTimeout = std::chrono::milliseconds(ms);
+    return std::move(*this);
+}
+
 NetworkRequest NetworkRequest::concurrent() &&
 {
     this->data->executeConcurrently = true;
