@@ -538,3 +538,16 @@ This is a fork of an existing open source project with some custom functionality
      - The label isn't part of the text: it's never copied. Collapsed messages don't show it until they're expanded.
      - `/reply` used to replace an existing thread of the message with a new one, which split its replies. It now uses `getOrCreateThread`.
    - **Tests**: `TwitchChannel.ReplyCounts*`, `MessageLayout.ReplyCountLabel`.
+
+24. **Message stash**
+   - **Feature**: Ctrl+S in the input sets the typed message aside and empties the input. With an empty input it puts the latest stashed message back. A bookmark with a count next to the emote button shows that something is stashed. Clicking it or Ctrl+Shift+S opens a menu above the input: arrow keys select, Enter or a click puts a message back, Delete or the cross removes it, Escape or typing closes it.
+   - **Hotkeys**: `stash` and `openStash` in the split input category. Both don't repeat while the keys are held.
+   - **How it works**:
+     - Every split has its own stash (`SplitInput::stash_`, newest first). It's saved as `stash` of the split in `window-layout.json`, only if there is something in it. Closing a split and reopening it (Ctrl+G) keeps it. Duplicated tabs and popped out splits start with an empty one.
+     - A reply is stashed without "@user". It keeps the message it replies to until the split changes its channel, and the message's ID in the layout. After a restart the message is looked up by ID. If it isn't loaded, the text is put back with "@user" in front, as a normal message.
+     - A message put back into an input with text is added at the end. If that would exceed the limit with "Message overflow: Prevent", it stays in the stash and a system message says so.
+     - `StashPopup` never has the focus (like the completion popup). `SplitInput` passes the keys on, so Ctrl+S keeps working while it's open. An event filter on the application closes it on clicks elsewhere, because there's no focus to lose.
+   - **Files Added**: `src/common/StashedMessage.hpp/.cpp`, `src/widgets/splits/StashButton.hpp/.cpp`, `StashPopup.hpp/.cpp`.
+   - **Files Modified**: `src/common/WindowDescriptors.hpp/.cpp`, `src/controllers/hotkeys/ActionNames.hpp`, `HotkeyController.cpp`, `src/widgets/Notebook.cpp`, `Window.cpp`, `src/widgets/splits/SplitInput.hpp/.cpp`, `Split.hpp/.cpp`, `SplitContainer.cpp`, `ClosedSplits.hpp`.
+   - **Behavior Notes**: It's off in the reply thread popup, while Crowd Copy is active and in YouTube splits. The stash is kept and the button comes back afterwards. An older build that opens the same profile drops the stash when it saves the layout.
+   - **Tests**: `SplitDescriptor.Stash`, `PopupCycleFixture.Stash*`.
