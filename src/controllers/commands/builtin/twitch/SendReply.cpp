@@ -11,6 +11,7 @@
 #include "util/Twitch.hpp"
 
 #include <ranges>
+#include <tuple>
 
 namespace chatterino::commands {
 
@@ -45,9 +46,9 @@ QString sendReply(const CommandContext &ctx)
             // found most recent message by user
             if (msg->replyThread == nullptr)
             {
-                // prepare thread if one does not exist
-                auto thread = std::make_shared<MessageThread>(msg);
-                ctx.twitchChannel->addReplyThread(thread);
+                // Prepare a thread if there is none. Replacing an existing one
+                // would split its replies.
+                std::ignore = ctx.twitchChannel->getOrCreateThread(msg);
             }
 
             QString reply = ctx.words.mid(2).join(" ");
