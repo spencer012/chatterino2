@@ -39,7 +39,7 @@ struct Tool {
     QString description;
     QJsonObject inputSchema;
 
-    /// Whether the tool changes settings. These are refused while
+    /// Whether the tool changes settings or the layout. These are refused while
     /// "Allow changes" is off.
     bool changesSettings = false;
 
@@ -75,5 +75,6 @@ bool boolean(const QJsonObject &args, const QString &key, bool fallback);
 std::vector<Tool> makeConfigTools();
 std::vector<Tool> makeChatTools();
 std::vector<Tool> makeSimulationTools();
+std::vector<Tool> makeLayoutTools();
 
 }  // namespace chatterino::mcp

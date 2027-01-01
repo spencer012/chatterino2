@@ -42,8 +42,8 @@ const QStringList SUPPORTED_PROTOCOL_VERSIONS{
 const QString SERVER_INSTRUCTIONS = QStringLiteral(
     "Chatterino is a Twitch chat client. These tools read and change its "
     "highlights, ignores, filters, commands, highlight blacklist and "
-    "nicknames, and read the chat that is loaded in memory (open splits, "
-    "/mentions, /whispers).\n"
+    "nicknames, read the chat that is loaded in memory (open splits, "
+    "/mentions, /whispers), and rename and rearrange tabs and splits.\n"
     "\n"
     "Workflow for changing highlights or ignores:\n"
     "1. Read the current state with list_config.\n"
@@ -73,6 +73,15 @@ const QString SERVER_INSTRUCTIONS = QStringLiteral(
     "match ri\\\"^Now playing:|you have \\\\d+ points\\\")\", "
     "\"backgroundColor\": \"#731f8d2b\", \"showInMentions\": true, "
     "\"alert\": false, \"sound\": \"\"}.\n"
+    "\n"
+    "Tabs and splits: list_tabs shows every tab with its splits. update_tabs "
+    "renames tabs, move_tabs changes their order, set_tab_layout arranges and "
+    "resizes splits (also moving them between tabs) and close_splits closes "
+    "them. A tab without a custom title is named after its splits, e.g. "
+    "\"forsen, /mentions\"; give it a title to get rid of a part of that. "
+    "These changes aren't in list_backups. Except for close_splits, each "
+    "result contains the previous state, which the same tool accepts to undo "
+    "the change.\n"
     "\n"
     "Output size: get_messages, get_user and test_filter accept "
     "format=\"lines\" (one short line per message) and get_messages accepts "
@@ -364,7 +373,7 @@ McpServer::McpServer(Settings &settings)
     : settings_(settings)
 {
     for (auto &&list : {makeConfigTools(), makeChatTools(),
-                        makeSimulationTools()})
+                        makeSimulationTools(), makeLayoutTools()})
     {
         for (const auto &tool : list)
         {

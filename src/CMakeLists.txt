@@ -86,6 +86,7 @@ set(SOURCE_FILES
         controllers/mcp/McpConfig.hpp
         controllers/mcp/McpConfigTools.cpp
         controllers/mcp/McpJson.hpp
+        controllers/mcp/McpLayoutTools.cpp
         controllers/mcp/McpServer.cpp
         controllers/mcp/McpServer.hpp
         controllers/mcp/McpSimulationTools.cpp

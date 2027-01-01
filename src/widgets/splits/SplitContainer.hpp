@@ -30,6 +30,21 @@ class Notebook;
 
 struct SplitContainerNode;
 
+/// Describes where existing splits should go, see
+/// SplitContainer::arrangeSplits(). Either a single split or a row/column of
+/// further arrangements.
+struct SplitArrangement {
+    /// The split to put here. If this is set, `items` is unused.
+    Split *split = nullptr;
+
+    /// Whether `items` are stacked on top of each other instead of side by side
+    bool vertical = false;
+    std::vector<SplitArrangement> items;
+
+    /// Width (in a row) or height (in a column) relative to the siblings
+    qreal size = 1;
+};
+
 //
 // Note: This class is a spaghetti container. There is a lot of spaghetti code
 // inside but it doesn't expose any of it publicly.
@@ -178,6 +193,13 @@ public:
     NodeDescriptor buildDescriptor() const;
     void applyFromDescriptor(const NodeDescriptor &rootNode);
 
+    /// Puts the splits into a new arrangement. The splits are kept as they are
+    /// (messages, scroll position, typed text), they're only moved.
+    ///
+    /// `arrangement` must contain every split of this container exactly once.
+    /// Splits that are in other containers are moved into this one.
+    void arrangeSplits(const SplitArrangement &arrangement);
+
     void popup();
 
 protected:
@@ -196,6 +218,8 @@ private:
     NodeDescriptor buildDescriptorRecursively(const Node *currentNode) const;
     void applyFromDescriptorRecursively(const NodeDescriptor &rootNode,
                                         Node *baseNode);
+    static void applyArrangement(const SplitArrangement &arrangement,
+                                 Node *node);
 
     void layout();
     void selectSplitRecursive(Node *node, SplitDirection direction);

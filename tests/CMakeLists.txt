@@ -41,6 +41,7 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/LargeHistory.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/LargeHistoryPerformance.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/SearchPerformance.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/McpLayout.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/McpServer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/LinkParser.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/InputCompletion.cpp

@@ -261,7 +261,8 @@ TEST_F(McpServerTest, ToolsList)
           "remove_config_items", "move_config_item", "list_backups",
           "create_backup", "restore_backup", "validate_filter",
           "filter_reference", "list_channels", "get_messages", "get_user",
-          "test_filter", "simulate_config", "check_message"})
+          "test_filter", "simulate_config", "check_message", "list_tabs",
+          "update_tabs", "move_tabs", "set_tab_layout", "close_splits"})
     {
         EXPECT_TRUE(names.contains(QString::fromLatin1(expected)))
             << expected;

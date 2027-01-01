@@ -34,6 +34,25 @@
 
 namespace chatterino {
 
+namespace {
+
+/// Collects the splits of `arrangement` from left to right, top to bottom
+void collectSplits(const SplitArrangement &arrangement,
+                   std::vector<Split *> &out)
+{
+    if (arrangement.split != nullptr)
+    {
+        out.push_back(arrangement.split);
+        return;
+    }
+    for (const auto &item : arrangement.items)
+    {
+        collectSplits(item, out);
+    }
+}
+
+}  // namespace
+
 SplitContainer::SplitContainer(Notebook *parent)
     : BaseWidget(parent)
     , overlay_(this)
@@ -833,6 +852,85 @@ void SplitContainer::applyFromDescriptor(const NodeDescriptor &rootNode)
     this->applyFromDescriptorRecursively(rootNode, this->baseNode_.get());
     this->disableLayouting_ = false;
     this->layout();
+}
+
+void SplitContainer::arrangeSplits(const SplitArrangement &arrangement)
+{
+    assertInGuiThread();
+
+    std::vector<Split *> arranged;
+    collectSplits(arrangement, arranged);
+
+    for (auto *split : this->splits_)
+    {
+        if (std::ranges::count(arranged, split) != 1)
+        {
+            assert(false && "Every split must be arranged exactly once");
+            return;
+        }
+    }
+
+    // Queue up save because: Splits moved
+    getApp()->getWindows()->queueSave();
+
+    std::vector<Split *> added;
+    for (auto *split : arranged)
+    {
+        if (std::ranges::find(this->splits_, split) != this->splits_.end())
+        {
+            continue;
+        }
+        if (auto *other = dynamic_cast<SplitContainer *>(split->parentWidget()))
+        {
+            other->releaseSplit(split);
+        }
+        added.push_back(split);
+    }
+
+    auto *selected = this->getSelectedSplit();
+
+    this->disableLayouting_ = true;
+    auto root = std::make_shared<Node>();
+    SplitContainer::applyArrangement(arrangement, root.get());
+    this->baseNode_ = std::move(root);
+    for (auto *split : added)
+    {
+        this->addSplit(split);
+    }
+    // The tab title lists the channels in this order
+    this->splits_ = std::move(arranged);
+    this->disableLayouting_ = false;
+
+    this->layout();
+    this->refreshTab();
+
+    if (selected != nullptr)
+    {
+        this->selected_ = selected;
+        this->setPreferedTargetRecursive(
+            this->baseNode_->findNodeContainingSplit(selected));
+    }
+}
+
+void SplitContainer::applyArrangement(const SplitArrangement &arrangement,
+                                      Node *node)
+{
+    if (arrangement.split != nullptr)
+    {
+        node->setSplit(arrangement.split);
+        return;
+    }
+
+    node->type_ = arrangement.vertical ? Node::Type::VerticalContainer
+                                       : Node::Type::HorizontalContainer;
+    for (const auto &item : arrangement.items)
+    {
+        auto child = std::make_shared<Node>();
+        child->parent_ = node;
+        (arrangement.vertical ? child->flexV_ : child->flexH_) = item.size;
+        SplitContainer::applyArrangement(item, child.get());
+        node->children_.push_back(std::move(child));
+    }
 }
 
 void SplitContainer::popup()
