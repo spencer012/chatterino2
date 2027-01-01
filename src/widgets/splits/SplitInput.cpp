@@ -1513,7 +1513,7 @@ void SplitInput::openEmoteSearch()
     // Closes and deletes itself when something else gets the focus
     auto *popup = new EmoteSearchPopup(
         *search, this->split_->getChannel(),
-        [that = QPointer(this)](const QString &name) {
+        [that = QPointer(this)](const QString &name, bool keepOpen) {
             if (!that)
             {
                 return;
@@ -1523,8 +1523,11 @@ void SplitInput::openEmoteSearch()
             const bool needsSpace =
                 !before.isEmpty() && !before.back().isSpace();
             that->insertText((needsSpace ? u" "_s : QString()) + name + u' ');
-            that->ui_.textEdit->activateWindow();
-            that->giveFocus(Qt::PopupFocusReason);
+            if (!keepOpen)
+            {
+                that->ui_.textEdit->activateWindow();
+                that->giveFocus(Qt::PopupFocusReason);
+            }
         },
         this);
     popup->move(this->mapToGlobal(QPoint{0, 0}) - QPoint(0, popup->height()));

@@ -117,6 +117,10 @@ target_link_libraries(${PROJECT_NAME} PRIVATE chatterino-mocks)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE gtest gmock)
 
+# For simulated input (QTest::mouseClick)
+find_package(Qt${MAJOR_QT_VERSION} REQUIRED COMPONENTS Test)
+target_link_libraries(${PROJECT_NAME} PRIVATE Qt${MAJOR_QT_VERSION}::Test)
+
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src")
 
 set_target_properties(${PROJECT_NAME}

@@ -11,6 +11,7 @@
 #include "widgets/listview/GenericListItem.hpp"
 #include "widgets/listview/GenericListView.hpp"
 
+#include <QApplication>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -19,6 +20,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 namespace chatterino {
 
@@ -121,8 +123,7 @@ QString describes(EmbedBackend backend)
 }  // namespace
 
 EmoteSearchPopup::EmoteSearchPopup(EmoteSearch &search,
-                                   const ChannelPtr &channel,
-                                   std::function<void(const QString &)> insert,
+                                   const ChannelPtr &channel, Insert insert,
                                    QWidget *parent)
     : BasePopup(
           {
@@ -200,7 +201,10 @@ void EmoteSearchPopup::initLayout()
     list->setFocusPolicy(Qt::NoFocus);
     QObject::connect(this->ui_.list, &GenericListView::closeRequested, this,
                      [this] {
-                         this->close();
+                         if (!std::exchange(this->keepOpen_, false))
+                         {
+                             this->close();
+                         }
                      });
 
     auto status = vbox.emplace<QLabel>().assign(&this->ui_.status);
@@ -253,6 +257,17 @@ bool EmoteSearchPopup::eventFilter(QObject *watched, QEvent *event)
         this->selectionMoved_ = true;
     }
     return this->ui_.list->eventFilter(watched, event);
+}
+
+void EmoteSearchPopup::onPicked(const QString &name)
+{
+    this->keepOpen_ =
+        QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier);
+    if (this->keepOpen_)
+    {
+        this->selectionMoved_ = true;
+    }
+    this->insert_(name, this->keepOpen_);
 }
 
 void EmoteSearchPopup::onTextChanged()
@@ -355,7 +370,9 @@ void EmoteSearchPopup::updateList()
     for (const auto i : this->shown_)
     {
         this->model_.addItem(std::make_unique<EmoteSearchItem>(
-            (*this->pool_)[i], this->insert_));
+            (*this->pool_)[i], [this](const QString &name) {
+                this->onPicked(name);
+            }));
     }
 
     int row = 0;

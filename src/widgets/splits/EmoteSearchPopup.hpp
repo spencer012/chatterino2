@@ -32,9 +32,12 @@ class EmoteSearchPopup : public BasePopup
     Q_OBJECT
 
 public:
+    /// `keepOpen` is true if the popup should keep the focus, so that more
+    /// emotes can be picked
+    using Insert = std::function<void(const QString &name, bool keepOpen)>;
+
     EmoteSearchPopup(emotesearch::EmoteSearch &search,
-                     const ChannelPtr &channel,
-                     std::function<void(const QString &)> insert,
+                     const ChannelPtr &channel, Insert insert,
                      QWidget *parent);
     ~EmoteSearchPopup() override;
 
@@ -45,6 +48,7 @@ protected:
 
 private:
     void initLayout();
+    void onPicked(const QString &name);
     void onTextChanged();
     void startSearch();
     void onResults(const emotesearch::Results &results);
@@ -58,7 +62,7 @@ private:
     QPointer<emotesearch::EmoteSearch> search_;
     emotesearch::Pool pool_;
     QStringList names_;
-    std::function<void(const QString &)> insert_;
+    Insert insert_;
 
     struct {
         QLineEdit *input{};
@@ -79,6 +83,8 @@ private:
     bool searching_ = false;
     /// The user picked a row, so it has to survive new results
     bool selectionMoved_ = false;
+    /// The list asks to close after every pick, this one shouldn't
+    bool keepOpen_ = false;
     /// Emotes in the index at the last search
     size_t searchedCount_ = 0;
 };

@@ -10,10 +10,14 @@
 #include "controllers/commands/Command.hpp"
 #include "controllers/commands/CommandController.hpp"
 #include "controllers/completion/TabCompletionModel.hpp"
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+#    include "controllers/emotesearch/EmoteSearch.hpp"
+#endif
 #include "controllers/hotkeys/Hotkey.hpp"
 #include "controllers/hotkeys/HotkeyController.hpp"
 #include "controllers/plugins/PluginController.hpp"
 #include "messages/Emote.hpp"
+#include "messages/Image.hpp"
 #include "messages/MessageElement.hpp"
 #include "mocks/BaseApplication.hpp"
 #include "mocks/Channel.hpp"
@@ -35,6 +39,9 @@
 #include "widgets/listview/GenericListView.hpp"
 #include "widgets/Notebook.hpp"
 #include "widgets/Scrollbar.hpp"
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+#    include "widgets/splits/EmoteSearchPopup.hpp"
+#endif
 #include "widgets/splits/InputCompletionItem.hpp"
 #include "widgets/splits/InputCompletionPopup.hpp"
 #include "widgets/splits/Split.hpp"
@@ -45,7 +52,10 @@
 #include <QCompleter>
 #include <QDebug>
 #include <QKeyEvent>
+#include <QLineEdit>
+#include <QPointer>
 #include <QString>
+#include <QTest>
 
 #include <initializer_list>
 #include <tuple>
@@ -136,6 +146,15 @@ public:
     AccountController accounts;
     CommandController commands;
     mock::EmoteController emotes;
+
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+    emotesearch::EmoteSearch *getEmoteSearch() override
+    {
+        return &this->emoteSearch;
+    }
+
+    emotesearch::EmoteSearch emoteSearch{this->settings, this->paths_};
+#endif
 };
 
 class RecordingChannel : public mock::MockChannel
@@ -482,6 +501,14 @@ public:
         return this->input.inputCompletionPopup_;
     }
 
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+    EmoteSearchPopup *openEmoteSearch() const
+    {
+        this->input.openEmoteSearch();
+        return this->input.findChild<EmoteSearchPopup *>();
+    }
+#endif
+
     void showUserPopup(const QString &text)
     {
         this->input.showCompletionPopup(text, CompletionKind::User);
@@ -761,6 +788,62 @@ TEST_F(PopupCycleFixture, StashButtonLeavesTheWidthToTheText)
     EXPECT_LE(textEnd(), left(this->stashButton()));
     EXPECT_GT(left(this->stashButton()) + this->stashButton()->width(), 960);
 }
+
+#ifdef CHATTERINO_WITH_EMOTE_SEARCH
+TEST_F(PopupCycleFixture, EmoteSearchStaysOpenWithShift)
+{
+    // Don't start the local model. There's no key, so nothing is requested.
+    this->app.settings.emoteSearchBackend = QString("openrouter");
+
+    auto emotes = std::make_shared<EmoteMap>();
+    for (const auto *name : {"PogA", "PogB", "PogC"})
+    {
+        auto emote = std::make_shared<Emote>();
+        emote->name = EmoteName{name};
+        emote->images = ImageSet{
+            Image::fromUrl({QString("http://127.0.0.1:1/%1.png").arg(name)})};
+        emotes->emplace(emote->name, std::move(emote));
+    }
+    auto channel = std::make_shared<TwitchChannel>("forsen");
+    channel->setBttvEmotes(std::move(emotes));
+    this->setChannel(channel);
+
+    QPointer popup = this->openEmoteSearch();
+    ASSERT_TRUE(popup);
+    popup->findChild<QLineEdit *>()->setText("Pog");
+
+    auto *list = popup->findChild<GenericListView *>();
+    ASSERT_EQ(list->model()->rowCount(), 3);
+    const auto settle = [] {
+        QApplication::processEvents();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    };
+    const auto click = [&](int row, Qt::KeyboardModifiers modifiers) {
+        const auto rect = list->visualRect(list->model()->index(row, 0));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, modifiers,
+                          rect.center());
+        settle();
+    };
+    settle();
+
+    click(1, Qt::ShiftModifier);
+    EXPECT_EQ(this->input.getInputText(), "PogB ");
+    ASSERT_TRUE(popup);
+    EXPECT_TRUE(popup->isVisible());
+    EXPECT_EQ(list->currentIndex().row(), 1);
+
+    click(2, Qt::ShiftModifier);
+    EXPECT_EQ(this->input.getInputText(), "PogB PogC ");
+    ASSERT_TRUE(popup);
+    EXPECT_TRUE(popup->isVisible());
+
+    click(0, Qt::NoModifier);
+    EXPECT_EQ(this->input.getInputText(), "PogB PogC PogA ");
+    EXPECT_FALSE(popup);
+
+    this->app.settings.emoteSearchBackend = QString("auto");
+}
+#endif
 
 TEST_F(PopupCycleFixture, StashMenu)
 {
