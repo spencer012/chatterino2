@@ -125,6 +125,11 @@ std::vector<QShortcut *> HotkeyController::shortcutsForCategory(
         auto createShortcutFromKeySeq = [&](QKeySequence qs) {
             auto *s = new QShortcut(qs, parent);
             s->setContext(hotkey->getContext());
+            if (hotkey->action() == "stash" || hotkey->action() == "openStash")
+            {
+                // Holding the keys would keep switching back and forth
+                s->setAutoRepeat(false);
+            }
             auto functionPointer = target->second;
             QObject::connect(s, &QShortcut::activated, parent,
                              [functionPointer, hotkey, this]() {
@@ -511,6 +516,13 @@ void HotkeyController::addDefaults(std::set<QString> &addedHotkeys)
         this->tryAddDefault(addedHotkeys, HotkeyCategory::SplitInput,
                             QKeySequence("Ctrl+D"), "toggleCrowdCopy",
                             std::vector<QString>(), "toggle crowd copy");
+        this->tryAddDefault(addedHotkeys, HotkeyCategory::SplitInput,
+                            QKeySequence("Ctrl+S"), "stash",
+                            std::vector<QString>(),
+                            "stash message or put it back");
+        this->tryAddDefault(addedHotkeys, HotkeyCategory::SplitInput,
+                            QKeySequence("Ctrl+Shift+S"), "openStash",
+                            std::vector<QString>(), "open stash");
 #ifdef CHATTERINO_WITH_EMOTE_SEARCH
         this->tryAddDefault(addedHotkeys, HotkeyCategory::SplitInput,
                             QKeySequence("Ctrl+Shift+E"), "openEmoteSearch",

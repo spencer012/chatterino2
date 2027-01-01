@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "common/StashedMessage.hpp"
+
 #include <QList>
 #include <QUuid>
 
@@ -23,6 +25,7 @@ public:
         QString channelName;
         QList<QUuid> filters;
         NotebookTab *tab;  // non owning ptr
+        Stash stash;
     };
 
     static void invalidateTab(NotebookTab *const tab);

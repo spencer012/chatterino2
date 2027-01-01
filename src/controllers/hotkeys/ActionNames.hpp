@@ -310,6 +310,9 @@ inline const std::map<HotkeyCategory, ActionDefinitionMap> actionNames{
          {"openMessageHistory",
           ActionDefinition{"Search message history (reverse search)"}},
          {"toggleCrowdCopy", ActionDefinition{"Toggle Crowd Copy mode"}},
+         {"stash",
+          ActionDefinition{"Stash the message or put the latest one back"}},
+         {"openStash", ActionDefinition{"Open or close the stash menu"}},
 #ifdef CHATTERINO_WITH_EMOTE_SEARCH
          {"openEmoteSearch",
           ActionDefinition{"Find an emote by describing it"}},

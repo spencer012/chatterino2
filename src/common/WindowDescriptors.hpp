@@ -5,6 +5,7 @@
 #pragma once
 
 #include "common/ProviderId.hpp"
+#include "common/StashedMessage.hpp"
 #include "util/Expected.hpp"
 
 #include <QJsonObject>
@@ -58,6 +59,9 @@ struct SplitDescriptor {
     std::optional<bool> spellCheckOverride;
 
     QList<QUuid> filters_;
+
+    /// Messages that were set aside in this split
+    Stash stash_;
 
     static SplitDescriptor loadFromJSON(const QJsonObject &root);
 

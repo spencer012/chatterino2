@@ -40,6 +40,8 @@ set(SOURCE_FILES
         common/QLogging.hpp
         common/ThumbnailPreviewMode.hpp
         common/TimeoutStackStyle.hpp
+        common/StashedMessage.cpp
+        common/StashedMessage.hpp
         common/WindowDescriptors.cpp
         common/WindowDescriptors.hpp
 
@@ -1018,6 +1020,10 @@ set(SOURCE_FILES
         widgets/splits/SplitInput.hpp
         widgets/splits/SplitOverlay.cpp
         widgets/splits/SplitOverlay.hpp
+        widgets/splits/StashButton.cpp
+        widgets/splits/StashButton.hpp
+        widgets/splits/StashPopup.cpp
+        widgets/splits/StashPopup.hpp
         widgets/splits/PinnedMessageWidget.cpp
         widgets/splits/PinnedMessageWidget.hpp
         widgets/splits/PredictionDialog.cpp

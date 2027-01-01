@@ -21,6 +21,7 @@
 #include "singletons/ImageUploader.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/Theme.hpp"
+#include "singletons/WindowManager.hpp"
 #include "util/Helpers.hpp"
 #include "util/LayoutCreator.hpp"
 #include "util/PostToThread.hpp"
@@ -41,6 +42,8 @@
 #include "widgets/splits/MessageHistoryPopup.hpp"
 #include "widgets/splits/Split.hpp"
 #include "widgets/splits/SplitContainer.hpp"
+#include "widgets/splits/StashButton.hpp"
+#include "widgets/splits/StashPopup.hpp"
 
 #include <QCompleter>
 #include <QMessageBox>
@@ -172,6 +175,13 @@ SplitInput::SplitInput(QWidget *parent, Split *_chatWidget,
         this->ui_.textEdit->setCompleter(completer);
         this->inputHighlighter->setChannel(this->split_->getChannel());
 
+        for (auto &message : this->stash_)
+        {
+            // It's from the previous channel. It's found again by its ID if
+            // this split goes back to that channel.
+            message.replyMessage = nullptr;
+        }
+
         if (this->crowdCopyEnabled_ && !this->isCrowdCopySupportedChannel())
         {
             this->setCrowdCopyEnabled(false);
@@ -191,12 +201,14 @@ SplitInput::SplitInput(QWidget *parent, Split *_chatWidget,
     // destroyed, so we can safely ignore this signal's connection.
     std::ignore = this->ui_.textEdit->focusLost.connect([this] {
         this->hideCompletionPopup();
+        this->hideStashPopup();
     });
     this->scaleChangedEvent(this->scale());
     this->signalHolder_.managedConnect(getApp()->getHotkeys()->onItemsUpdated,
                                        [this]() {
                                            this->clearShortcuts();
                                            this->addShortcuts();
+                                           this->updateStashButton();
                                        });
 
     QEasingCurve curve;
@@ -454,7 +466,13 @@ void SplitInput::initLayout()
                 .light = ":/buttons/emoteDark.svg",
             },
             nullptr, QSize{6, 3});
-        box->addWidget(this->ui_.emoteButton, 0, Qt::AlignRight);
+
+        auto buttons = box.emplace<QHBoxLayout>().withoutMargin();
+        buttons->setSpacing(0);
+        buttons->addStretch(1);
+        this->ui_.stashButton = new StashButton;
+        buttons->addWidget(this->ui_.stashButton);
+        buttons->addWidget(this->ui_.emoteButton);
     }
 
     // ---- misc
@@ -475,6 +493,11 @@ void SplitInput::initLayout()
     // open emote popup
     QObject::connect(this->ui_.emoteButton, &Button::leftClicked, [this] {
         this->openEmotePopup();
+    });
+
+    QObject::connect(this->ui_.stashButton, &Button::leftClicked, this, [this] {
+        this->giveFocus(Qt::MouseFocusReason);
+        this->toggleStashPopup();
     });
 
     // clear input and remove reply thread
@@ -1091,12 +1114,22 @@ void SplitInput::addShortcuts()
              {
                  return "";
              }
-            if (this->historySearchMode_)
-            {
-                return "";
-            }
+             if (this->historySearchMode_)
+             {
+                 return "";
+             }
 
              this->setCrowdCopyEnabled(!this->isCrowdCopyEnabled());
+             return "";
+         }},
+        {"stash",
+         [this](const std::vector<QString> &) -> QString {
+             this->stashOrRestore();
+             return "";
+         }},
+        {"openStash",
+         [this](const std::vector<QString> &) -> QString {
+             this->toggleStashPopup();
              return "";
          }},
     };
@@ -1108,6 +1141,9 @@ void SplitInput::addShortcuts()
         // and clearing its reply target would leave it open but make subsequent
         // messages send outside the thread
         actions["cancelReply"] = nullptr;
+        // The stash belongs to the input of the split
+        actions["stash"] = nullptr;
+        actions["openStash"] = nullptr;
     }
 
     this->shortcuts_ = getApp()->getHotkeys()->shortcutsForCategory(
@@ -1139,6 +1175,14 @@ bool SplitInput::eventFilter(QObject *obj, QEvent *event)
                 return false;
             }
         }
+
+        if (event->type() == QEvent::ShortcutOverride && this->stashPopup_ &&
+            this->stashPopup_->isVisible() &&
+            StashPopup::handlesKey(*static_cast<QKeyEvent *>(event)))
+        {
+            event->accept();
+            return false;
+        }
     }
 
     return BaseWidget::eventFilter(obj, event);
@@ -1151,6 +1195,13 @@ void SplitInput::installTextEditEvents()
     std::ignore =
         this->ui_.textEdit->keyPressed.connect([this](QKeyEvent *event) {
             this->suppressCompletionPopupUntilUserInput_ = false;
+
+            if (this->stashPopup_ && this->stashPopup_->isVisible() &&
+                this->stashPopup_->handleKey(*event))
+            {
+                event->accept();
+                return;
+            }
 
             if (auto *popup = this->inputCompletionPopup_.data())
             {
@@ -1314,6 +1365,7 @@ void SplitInput::mousePressEvent(QMouseEvent *event)
 
 void SplitInput::onTextChanged()
 {
+    this->hideStashPopup();
     if (this->historySearchMode_)
     {
         this->updateHistoryPopup();
@@ -1479,6 +1531,243 @@ void SplitInput::openEmoteSearch()
     popup->activateWindow();
 }
 #endif
+
+const Stash &SplitInput::stash() const
+{
+    return this->stash_;
+}
+
+void SplitInput::setStash(Stash stash)
+{
+    this->stash_ = std::move(stash);
+    this->stashChanged();
+}
+
+QString SplitInput::typedText() const
+{
+    auto text = this->getInputText();
+    if (this->enableInlineReplying_ && this->replyTarget_ != nullptr)
+    {
+        // "@user" and a possible space
+        text.remove(0, this->replyTarget_->displayName.size() + 1);
+        if (text.startsWith(' '))
+        {
+            text.remove(0, 1);
+        }
+    }
+    return text;
+}
+
+bool SplitInput::canUseStash() const
+{
+    // Crowd Copy fills the input by itself
+    return this->enableInlineReplying_ && !this->crowdCopyEnabled_ &&
+           !this->isReadOnlyChannel();
+}
+
+void SplitInput::stashOrRestore()
+{
+    if (!this->canUseStash())
+    {
+        return;
+    }
+
+    this->stopHistorySearchIfNecessary();
+    this->hideStashPopup();
+    if (this->typedText().trimmed().isEmpty())
+    {
+        this->restoreFromStash(0);
+    }
+    else
+    {
+        this->stashInput();
+    }
+}
+
+void SplitInput::stashInput()
+{
+    StashedMessage message{
+        .text = this->typedText(),
+        .stashedAt = QDateTime::currentDateTimeUtc(),
+        .replyID = {},
+        .replyUser = {},
+        .replyMessage = this->replyTarget_,
+    };
+    if (this->replyTarget_ != nullptr)
+    {
+        message.replyID = this->replyTarget_->id;
+        message.replyUser = this->replyTarget_->displayName;
+    }
+    this->stash_.insert(this->stash_.begin(), std::move(message));
+    this->stashChanged();
+    this->ui_.stashButton->pulse();
+
+    this->clearInput();
+    this->prevIndex_ = static_cast<int>(this->prevMsg_.size());
+}
+
+void SplitInput::restoreFromStash(size_t index)
+{
+    if (!this->canUseStash() || index >= this->stash_.size())
+    {
+        return;
+    }
+
+    const auto message = this->stash_[index];
+    const auto channel = this->split_->getChannel();
+    const bool wasEmpty = this->typedText().trimmed().isEmpty();
+
+    MessagePtr replyTo;
+    if (message.isReply() && wasEmpty)
+    {
+        replyTo = message.replyMessage
+                      ? message.replyMessage
+                      : channel->findMessageByID(message.replyID);
+    }
+
+    auto text = message.text;
+    if (message.isReply() && !replyTo &&
+        (!this->replyTarget_ || this->replyTarget_->id != message.replyID))
+    {
+        // It can't be a reply anymore, but it should still say who it's for
+        text = u'@' + message.replyUser + u' ' + text;
+    }
+
+    auto before = this->getInputText();
+    if (replyTo)
+    {
+        before = u'@' + replyTo->displayName;
+    }
+    else if (wasEmpty && !this->replyTarget_)
+    {
+        before.clear();
+    }
+    if (!before.isEmpty() && !before.back().isSpace())
+    {
+        before += ' ';
+    }
+
+    if (this->shouldPreventInput(before + text))
+    {
+        // The end would be cut off
+        channel->addSystemMessage(
+            "The stashed message would make this message too long. It's still "
+            "in the stash.");
+        return;
+    }
+
+    this->stash_.erase(this->stash_.begin() +
+                       static_cast<Stash::difference_type>(index));
+    this->stashChanged();
+
+    if (replyTo)
+    {
+        if (this->replyTarget_)
+        {
+            this->clearReplyTarget();
+        }
+        this->ui_.textEdit->setPlainText(text);
+        this->setReply(replyTo);
+    }
+    else
+    {
+        this->ui_.textEdit->setPlainText(before + text);
+    }
+    this->ui_.textEdit->moveCursor(QTextCursor::End);
+    this->ui_.textEdit->resetCompletion();
+    this->hideCompletionPopup();
+    if (wasEmpty)
+    {
+        this->prevIndex_ = static_cast<int>(this->prevMsg_.size());
+    }
+    this->giveFocus(Qt::OtherFocusReason);
+}
+
+void SplitInput::deleteFromStash(size_t index)
+{
+    if (index >= this->stash_.size())
+    {
+        return;
+    }
+    this->stash_.erase(this->stash_.begin() +
+                       static_cast<Stash::difference_type>(index));
+    this->stashChanged();
+
+    if (this->stash_.empty())
+    {
+        this->hideStashPopup();
+    }
+    else if (this->stashPopup_ && this->stashPopup_->isVisible())
+    {
+        this->showStashPopup();
+    }
+}
+
+void SplitInput::toggleStashPopup()
+{
+    if (this->stashPopup_ && this->stashPopup_->isVisible())
+    {
+        this->hideStashPopup();
+    }
+    else if (this->canUseStash())
+    {
+        this->hideCompletionPopup();
+        this->showStashPopup();
+    }
+}
+
+void SplitInput::showStashPopup()
+{
+    if (!this->stashPopup_)
+    {
+        this->stashPopup_ = new StashPopup(this, this->ui_.stashButton);
+        QObject::connect(this->stashPopup_, &StashPopup::restoreRequested, this,
+                         [this](int row) {
+                             this->restoreFromStash(static_cast<size_t>(row));
+                         });
+        QObject::connect(this->stashPopup_, &StashPopup::deleteRequested, this,
+                         [this](int row) {
+                             this->deleteFromStash(static_cast<size_t>(row));
+                         });
+    }
+    this->stashPopup_->showStash(
+        this->stash_,
+        getApp()
+            ->getHotkeys()
+            ->getDisplaySequence(HotkeyCategory::SplitInput, "stash")
+            .toString(QKeySequence::NativeText));
+}
+
+void SplitInput::hideStashPopup()
+{
+    if (this->stashPopup_)
+    {
+        this->stashPopup_->hide();
+    }
+}
+
+void SplitInput::stashChanged()
+{
+    this->updateStashButton();
+    getApp()->getWindows()->queueSave();
+}
+
+void SplitInput::updateStashButton()
+{
+    auto *button = this->ui_.stashButton;
+    button->setCount(this->stash_.size());
+    auto toolTip = this->stash_.size() == 1
+                       ? u"1 stashed message"_s
+                       : u"%1 stashed messages"_s.arg(this->stash_.size());
+    const auto keys = getApp()->getHotkeys()->getDisplaySequence(
+        HotkeyCategory::SplitInput, "openStash");
+    if (!keys.isEmpty())
+    {
+        toolTip += u" (%1)"_s.arg(keys.toString(QKeySequence::NativeText));
+    }
+    button->setToolTip(toolTip);
+    button->setVisible(!this->stash_.empty() && this->canUseStash());
+}
 
 void SplitInput::openMessageHistory()
 {
@@ -1682,6 +1971,7 @@ void SplitInput::updateReadOnly()
     // Crowd Copy only prevents editing. The message can still be sent.
     this->ui_.textEdit->setReadOnly(this->crowdCopyEnabled_ ||
                                     this->isReadOnlyChannel());
+    this->updateStashButton();
 }
 
 void SplitInput::resetCrowdCopyState()

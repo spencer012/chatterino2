@@ -1033,6 +1033,16 @@ void Split::setCheckSpellingOverride(std::optional<bool> override)
     this->input_->setCheckSpellingOverride(override);
 }
 
+const Stash &Split::getStash() const
+{
+    return this->input_->stash();
+}
+
+void Split::setStash(Stash stash)
+{
+    this->input_->setStash(std::move(stash));
+}
+
 void Split::insertTextToInput(const QString &text)
 {
     this->input_->insertText(text);
@@ -1770,6 +1780,7 @@ SplitDescriptor Split::buildDescriptor() const
     descriptor.bannersHidden_ = this->getBannersHidden();
     descriptor.filters_ = this->getFilters();
     descriptor.spellCheckOverride = this->checkSpellingOverride();
+    descriptor.stash_ = this->getStash();
     descriptor.setChannel(this->getIndirectChannel());
 
     return descriptor;

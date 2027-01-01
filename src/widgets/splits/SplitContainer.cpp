@@ -281,7 +281,8 @@ void SplitContainer::addSplit(Split *split)
                         ClosedSplits::invalidateTab(tab);
                     });
                     ClosedSplits::push({split->getChannel()->getName(),
-                                        split->getFilters(), tab});
+                                        split->getFilters(), tab,
+                                        split->getStash()});
                 }
                 break;
 
@@ -911,6 +912,7 @@ void SplitContainer::applyFromDescriptorRecursively(
         split->setBannersHidden(splitNode.bannersHidden_);
         split->setFilters(splitNode.filters_);
         split->setCheckSpellingOverride(splitNode.spellCheckOverride);
+        split->setStash(splitNode.stash_);
 
         this->insertSplit(split);
 
@@ -950,6 +952,7 @@ void SplitContainer::applyFromDescriptorRecursively(
                 split->setInputHidden(splitNode.inputHidden_);
                 split->setBannersHidden(splitNode.bannersHidden_);
                 split->setCheckSpellingOverride(splitNode.spellCheckOverride);
+                split->setStash(splitNode.stash_);
 
                 auto node = std::make_shared<Node>();
                 node->parent_ = baseNode;

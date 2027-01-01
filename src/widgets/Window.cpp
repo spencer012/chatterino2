@@ -571,6 +571,7 @@ void Window::addShortcuts()
                      getApp()->getTwitch()->getOrAddChannel(si.channelName));
              }
              split->setFilters(si.filters);
+             split->setStash(std::move(si.stash));
              splitContainer->insertSplit(split);
              splitContainer->setSelected(split);
              this->notebook_->select(splitContainer);

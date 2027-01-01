@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "common/StashedMessage.hpp"
 #include "messages/Message.hpp"
 #include "widgets/BaseWidget.hpp"
 
@@ -14,8 +15,8 @@
 #include <QPaintEvent>
 #include <QPointer>
 #include <QPropertyAnimation>
-#include <QTimer>
 #include <QTextEdit>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -36,6 +37,8 @@ class ResizingTextEdit;
 class ChannelView;
 class SvgButton;
 class SpellCheckHighlighter;
+class StashButton;
+class StashPopup;
 enum class CompletionKind;
 
 class SplitInput : public BaseWidget
@@ -104,6 +107,10 @@ public:
     std::optional<bool> checkSpellingOverride() const;
     void setCheckSpellingOverride(std::optional<bool> override);
 
+    /// Messages that were set aside in this split, newest first
+    const Stash &stash() const;
+    void setStash(Stash stash);
+
     pajlada::Signals::Signal<const QString &> textChanged;
     pajlada::Signals::NoArgSignal selectionChanged;
     pajlada::Signals::NoArgSignal historySearchStateChanged;
@@ -161,6 +168,7 @@ protected:
     QPointer<EmotePopup> emotePopup_;
     QPointer<InputCompletionPopup> inputCompletionPopup_;
     QPointer<MessageHistoryPopup> messageHistoryPopup_;
+    QPointer<StashPopup> stashPopup_;
 
     struct {
         // vbox for all components
@@ -181,6 +189,7 @@ protected:
         QLabel *textEditLength;
         LabelButton *sendButton;
         QLabel *sendWaitStatus;
+        StashButton *stashButton;
         SvgButton *emoteButton;
         QWidget *historySearchWrap;
         QLineEdit *historySearchInput;
@@ -208,6 +217,24 @@ protected:
     QDateTime crowdCopyPendingStart_;
     QString defaultPlaceholderText_;
     bool suppressCompletionPopupUntilUserInput_{false};
+
+    Stash stash_;
+
+    /// What the user typed, without the "@user" of a reply
+    QString typedText() const;
+    bool canUseStash() const;
+    /// Stashes what was typed. If nothing was typed, the latest stashed message
+    /// is put back.
+    void stashOrRestore();
+    void stashInput();
+    void restoreFromStash(size_t index);
+    void deleteFromStash(size_t index);
+    void toggleStashPopup();
+    void showStashPopup();
+    void hideStashPopup();
+    /// Call this after the stash changed
+    void stashChanged();
+    void updateStashButton();
 
     void openMessageHistory();
 #ifdef CHATTERINO_WITH_EMOTE_SEARCH

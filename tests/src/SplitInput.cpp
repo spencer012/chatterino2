@@ -4,6 +4,7 @@
 
 #include "widgets/splits/SplitInput.hpp"
 
+#include "common/enums/MessageOverflow.hpp"
 #include "common/Literals.hpp"
 #include "controllers/accounts/AccountController.hpp"
 #include "controllers/commands/Command.hpp"
@@ -17,6 +18,7 @@
 #include "mocks/BaseApplication.hpp"
 #include "mocks/Channel.hpp"
 #include "mocks/EmoteController.hpp"
+#include "mocks/Logging.hpp"
 #include "mocks/TwitchIrcServer.hpp"
 #include "providers/bttv/BttvEmotes.hpp"
 #include "providers/ffz/FfzEmotes.hpp"
@@ -36,6 +38,8 @@
 #include "widgets/splits/InputCompletionItem.hpp"
 #include "widgets/splits/InputCompletionPopup.hpp"
 #include "widgets/splits/Split.hpp"
+#include "widgets/splits/StashButton.hpp"
+#include "widgets/splits/StashPopup.hpp"
 
 #include <QApplication>
 #include <QCompleter>
@@ -121,6 +125,12 @@ public:
     PluginController plugins{this->paths_};
 #endif
 
+    ILogging *getChatLogger() override
+    {
+        return &this->logging;
+    }
+
+    mock::EmptyLogging logging;
     HotkeyController hotkeys;
     WindowManager windowManager;
     AccountController accounts;
@@ -495,6 +505,73 @@ public:
         QApplication::sendEvent(this->edit(), &backtab);
     }
 
+    /// Sends the key like a real key press, so shortcuts are triggered
+    void press(Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+    {
+        QKeyEvent press(QEvent::KeyPress, key, modifiers);
+        QApplication::sendEvent(this->edit(), &press);
+        QKeyEvent release(QEvent::KeyRelease, key, modifiers);
+        QApplication::sendEvent(this->edit(), &release);
+        QApplication::processEvents();
+    }
+
+    void pressStash()
+    {
+        this->press(Qt::Key_S, Qt::ControlModifier);
+    }
+
+    void pressOpenStash()
+    {
+        this->press(Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
+    }
+
+    void focusInput()
+    {
+        QApplication::setActiveWindow(&this->split);
+        this->edit()->setFocus();
+        QApplication::processEvents();
+    }
+
+    /// The "minimal" platform gives the focus to a popup when it's first shown
+    void prepareStashPopup()
+    {
+        this->pressOpenStash();
+        ASSERT_NE(this->stashPopup(), nullptr);
+        this->stashPopup()->hide();
+        this->focusInput();
+        ASSERT_TRUE(this->edit()->hasFocus());
+    }
+
+    StashButton *stashButton() const
+    {
+        return this->input.ui_.stashButton;
+    }
+
+    bool stashPopupVisible() const
+    {
+        return this->input.stashPopup_ && this->input.stashPopup_->isVisible();
+    }
+
+    StashPopup *stashPopup() const
+    {
+        return this->input.stashPopup_;
+    }
+
+    MessagePtr replyTarget() const
+    {
+        return this->input.replyTarget_;
+    }
+
+    QStringList stashTexts() const
+    {
+        QStringList texts;
+        for (const auto &message : this->split.getStash())
+        {
+            texts.append(message.text);
+        }
+        return texts;
+    }
+
     MockApplication app;
     Split split{nullptr};
     SplitInput &input;
@@ -616,6 +693,242 @@ TEST_F(PopupCycleFixture, CrowdCopySendsOnEnter)
 
     this->split.setCrowdCopyMode(false);
     EXPECT_FALSE(this->edit()->isReadOnly());
+}
+
+TEST_F(PopupCycleFixture, StashAndRestore)
+{
+    auto channel = std::make_shared<RecordingChannel>();
+    this->setChannel(channel);
+    this->focusInput();
+    ASSERT_TRUE(this->edit()->hasFocus());
+    EXPECT_FALSE(this->stashButton()->isVisible());
+
+    // Nothing to stash or restore
+    this->pressStash();
+    EXPECT_TRUE(this->split.getStash().empty());
+
+    this->input.insertText("first");
+    this->pressStash();
+    EXPECT_TRUE(this->input.getInputText().isEmpty());
+    EXPECT_TRUE(this->stashButton()->isVisible());
+    EXPECT_EQ(this->stashButton()->count(), 1);
+
+    this->input.insertText("second ");
+    this->pressStash();
+    EXPECT_EQ(this->stashTexts(), (QStringList{"second ", "first"}));
+
+    // It always puts back the latest one and never opens the menu
+    this->pressStash();
+    EXPECT_FALSE(this->stashPopupVisible());
+    EXPECT_EQ(this->input.getInputText(), "second ");
+    EXPECT_EQ(this->stashTexts(), QStringList{"first"});
+    this->press(Qt::Key_Return);
+    EXPECT_EQ(channel->sentMessages.size(), 1);
+    this->pressStash();
+    EXPECT_EQ(this->input.getInputText(), "first");
+    EXPECT_TRUE(this->split.getStash().empty());
+    EXPECT_FALSE(this->stashButton()->isVisible());
+}
+
+TEST_F(PopupCycleFixture, StashMenu)
+{
+    auto channel = std::make_shared<RecordingChannel>();
+    this->setChannel(channel);
+    this->focusInput();
+    this->split.setStash({{.text = "3"}, {.text = "2"}, {.text = "1"}});
+    this->prepareStashPopup();
+
+    this->pressOpenStash();
+    ASSERT_TRUE(this->stashPopupVisible());
+    EXPECT_TRUE(this->edit()->hasFocus());
+    EXPECT_EQ(this->stashPopup()->selectedRow(), 0);
+    this->pressOpenStash();
+    EXPECT_FALSE(this->stashPopupVisible());
+
+    // Escape only closes the menu
+    this->input.setReply(makeReplyableMessage("1", "user"));
+    this->pressOpenStash();
+    this->press(Qt::Key_Escape);
+    EXPECT_FALSE(this->stashPopupVisible());
+    EXPECT_NE(this->replyTarget(), nullptr);
+    this->press(Qt::Key_Escape);
+    EXPECT_EQ(this->replyTarget(), nullptr);
+
+    // Delete keeps the menu open
+    this->pressOpenStash();
+    this->press(Qt::Key_Down);
+    EXPECT_EQ(this->stashPopup()->selectedRow(), 1);
+    this->press(Qt::Key_Delete);
+    EXPECT_TRUE(this->stashPopupVisible());
+    EXPECT_EQ(this->stashTexts(), (QStringList{"3", "1"}));
+    EXPECT_EQ(this->stashPopup()->selectedRow(), 1);
+
+    // Enter puts back the selected one and doesn't send it
+    this->press(Qt::Key_Return);
+    EXPECT_FALSE(this->stashPopupVisible());
+    EXPECT_EQ(this->input.getInputText(), "1");
+    EXPECT_EQ(this->stashTexts(), QStringList{"3"});
+    EXPECT_TRUE(channel->sentMessages.isEmpty());
+
+    // It's added to what's already there
+    this->pressOpenStash();
+    this->press(Qt::Key_Return);
+    EXPECT_EQ(this->input.getInputText(), "1 3");
+
+    // Typing closes the menu
+    this->pressOpenStash();
+    ASSERT_TRUE(this->stashPopupVisible());
+    this->input.insertText("x");
+    EXPECT_FALSE(this->stashPopupVisible());
+}
+
+TEST_F(PopupCycleFixture, StashMenuMouse)
+{
+    this->setChannel(std::make_shared<RecordingChannel>());
+    this->focusInput();
+    this->split.setStash({{.text = "3"}, {.text = "2"}, {.text = "1"}});
+    this->prepareStashPopup();
+    this->pressOpenStash();
+    ASSERT_TRUE(this->stashPopupVisible());
+
+    auto *list = this->stashPopup()->findChild<GenericListView *>();
+    ASSERT_NE(list, nullptr);
+    const auto click = [](QWidget *widget, QPoint pos) {
+        for (const auto type :
+             {QEvent::MouseButtonPress, QEvent::MouseButtonRelease})
+        {
+            QMouseEvent event(type, pos, widget->mapToGlobal(pos),
+                              Qt::LeftButton,
+                              type == QEvent::MouseButtonPress ? Qt::LeftButton
+                                                               : Qt::NoButton,
+                              Qt::NoModifier);
+            QApplication::sendEvent(widget, &event);
+        }
+        QApplication::processEvents();
+    };
+    const auto row = [list](int i) {
+        return list->visualRect(list->model()->index(i, 0));
+    };
+
+    // The cross deletes
+    click(list->viewport(),
+          row(0).center() + QPoint(row(0).width() / 2 - 5, 0));
+    EXPECT_TRUE(this->stashPopupVisible());
+    EXPECT_EQ(this->stashTexts(), (QStringList{"2", "1"}));
+    EXPECT_TRUE(this->input.getInputText().isEmpty());
+
+    // The rest of the row puts it back
+    click(list->viewport(), row(1).center());
+    EXPECT_FALSE(this->stashPopupVisible());
+    EXPECT_EQ(this->input.getInputText(), "1");
+
+    // The button opens and closes it, a click somewhere else closes it
+    const auto button = this->stashButton()->rect().center();
+    click(this->stashButton(), button);
+    EXPECT_TRUE(this->stashPopupVisible());
+    click(this->stashButton(), button);
+    EXPECT_FALSE(this->stashPopupVisible());
+    click(this->stashButton(), button);
+    ASSERT_TRUE(this->stashPopupVisible());
+    click(this->split.getChannelView().parentWidget(), {1, 1});
+    EXPECT_FALSE(this->stashPopupVisible());
+}
+
+TEST_F(PopupCycleFixture, StashReplies)
+{
+    auto channel = std::make_shared<TwitchChannel>("forsen");
+    const auto message = makeReplyableMessage("id-1", "user");
+    channel->addMessage(message, MessageContext::Repost);
+    this->setChannel(channel);
+    this->focusInput();
+
+    // Only "@user" counts as empty
+    this->input.setReply(message);
+    this->pressStash();
+    EXPECT_TRUE(this->split.getStash().empty());
+
+    this->input.insertText("hello");
+    ASSERT_EQ(this->input.getInputText(), "@user hello");
+    this->pressStash();
+    EXPECT_TRUE(this->input.getInputText().isEmpty());
+    EXPECT_EQ(this->replyTarget(), nullptr);
+    EXPECT_EQ(this->stashTexts(), QStringList{"hello"});
+
+    this->pressStash();
+    EXPECT_EQ(this->input.getInputText().trimmed(), "@user hello");
+    EXPECT_EQ(this->replyTarget(), message);
+
+    // Another split, like after a restart: found by its ID
+    this->pressStash();
+    auto stash = stashFromJson(stashToJson(this->split.getStash()));
+    ASSERT_EQ(stash.size(), 1);
+    EXPECT_EQ(stash[0].replyMessage, nullptr);
+    this->split.setStash(stash);
+    this->pressStash();
+    EXPECT_EQ(this->replyTarget(), message);
+
+    // The message isn't loaded anymore
+    this->input.setReply(nullptr);
+    this->input.setInputText("");
+    stash[0].replyID = "gone";
+    this->split.setStash(stash);
+    this->pressStash();
+    EXPECT_EQ(this->replyTarget(), nullptr);
+    EXPECT_EQ(this->input.getInputText().trimmed(), "@user hello");
+
+    // Something without a reply is put into the current reply
+    this->input.setInputText("");
+    this->split.setStash({{.text = "plain"}});
+    this->input.setReply(message);
+    this->pressStash();
+    EXPECT_EQ(this->input.getInputText(), "@user plain");
+    EXPECT_EQ(this->replyTarget(), message);
+}
+
+TEST_F(PopupCycleFixture, StashIsNeverCutOff)
+{
+    const auto old = this->app.settings.messageOverflow.getEnum();
+    this->app.settings.messageOverflow = MessageOverflow::Prevent;
+    this->setChannel(std::make_shared<TwitchChannel>("forsen"));
+    this->focusInput();
+
+    const QString text(400, 'a');
+    this->split.setStash({{.text = text}});
+    this->prepareStashPopup();
+    this->input.insertText(QString(200, 'b'));
+    this->pressOpenStash();
+    ASSERT_TRUE(this->stashPopupVisible());
+    this->press(Qt::Key_Return);
+    EXPECT_EQ(this->input.getInputText(), QString(200, 'b'));
+    EXPECT_EQ(this->stashTexts(), QStringList{text});
+
+    this->app.settings.messageOverflow = old;
+}
+
+TEST_F(PopupCycleFixture, StashIsOffWhereTheInputIsntEditable)
+{
+    this->setChannel(std::make_shared<RecordingChannel>());
+    this->focusInput();
+    this->split.setStash({{.text = "kept"}});
+    ASSERT_TRUE(this->stashButton()->isVisible());
+
+    this->split.setCrowdCopyMode(true);
+    EXPECT_FALSE(this->stashButton()->isVisible());
+    this->pressStash();
+    this->pressOpenStash();
+    EXPECT_FALSE(this->stashPopupVisible());
+    EXPECT_EQ(this->stashTexts(), QStringList{"kept"});
+    this->split.setCrowdCopyMode(false);
+    EXPECT_TRUE(this->stashButton()->isVisible());
+
+    // The stash belongs to the split, not to the channel
+    this->setChannel(
+        std::make_shared<Channel>("@someone", Channel::Type::YouTube));
+    EXPECT_FALSE(this->stashButton()->isVisible());
+    this->setChannel(std::make_shared<RecordingChannel>());
+    EXPECT_TRUE(this->stashButton()->isVisible());
+    EXPECT_EQ(this->stashTexts(), QStringList{"kept"});
+    EXPECT_EQ(this->split.buildDescriptor().stash_.size(), 1);
 }
 
 TEST_F(PopupCycleFixture, YouTubeIsReadOnly)

@@ -102,6 +102,7 @@ SplitDescriptor SplitDescriptor::loadFromJSON(const QJsonObject &root)
         descriptor.channelName_ = data.value("name").toString();
     }
     descriptor.filters_ = loadFilters(root.value("filters"));
+    descriptor.stash_ = stashFromJson(root.value("stash").toArray());
 
     auto spellOverride = root["checkSpelling"];
     if (spellOverride.isBool())
@@ -130,6 +131,11 @@ QJsonObject SplitDescriptor::toJson() const
     obj.insert("data", data);
 
     obj.insert("filters", encodeFilters(this->filters_));
+
+    if (!this->stash_.empty())
+    {
+        obj.insert("stash", stashToJson(this->stash_));
+    }
 
     if (this->spellCheckOverride.has_value())
     {

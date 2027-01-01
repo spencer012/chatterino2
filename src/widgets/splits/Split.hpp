@@ -6,6 +6,7 @@
 
 #include "common/Aliases.hpp"
 #include "common/Channel.hpp"
+#include "common/StashedMessage.hpp"
 #include "widgets/BaseWidget.hpp"
 #include "widgets/splits/SplitCommon.hpp"
 
@@ -85,6 +86,9 @@ public:
 
     std::optional<bool> checkSpellingOverride() const;
     void setCheckSpellingOverride(std::optional<bool> override);
+
+    const Stash &getStash() const;
+    void setStash(Stash stash);
 
     void insertTextToInput(const QString &text);
 
