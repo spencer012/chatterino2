@@ -523,3 +523,18 @@ This is a fork of an existing open source project with some custom functionality
    - **Files Modified**: `src/common/network/NetworkManager.hpp/.cpp`, `NetworkTask.cpp`, `NetworkRequest.hpp/.cpp`, `NetworkPrivate.hpp`; `YouTubeChannel.cpp` uses a shorter `sendTimeout`.
    - **Tests**: `tests/src/NetworkTimeout.cpp`. They use local servers and don't need `httpbox`.
    - **Limits**: Requests without a timeout still have no limit at all.
+
+23. **Number of replies on messages**
+   - **Feature**: A message that was replied to ends with an arrow and "2 replies". Clicking it opens the reply thread. The first message of a thread counts every message in the thread, a reply counts the direct replies to it. "View thread" in the context menu also works for the first message now. Setting: "Show number of replies" (`/appearance/showReplyCount`, on by default).
+   - **How it works**:
+     - `Message::replyCount` uses padding, so messages aren't larger. `TwitchChannel::messagesAdded` (new hook of `Channel`, called for appended, prepended and filled-in messages) raises it. It only does something for replies and finds the message through the ID index, so nothing goes through the history.
+     - Messages have no element for the label. `MessageLayout` adds a `ReplyCountLayoutElement` (flag `MessageElementFlag::ReplyCount`) while laying out a message, and lays it out again when the count changed. Only messages on screen are affected. All labels share one static creator element.
+     - `Channel::replyCountsChanged` makes views of the channel (and `/mentions`) update, also when a filter hides the reply itself.
+     - The first message of a thread has no `replyThread` (that would be a reference cycle), so `ChannelView::findReplyThread` looks it up in the channel.
+   - **Files Modified**: `src/common/Channel.hpp/.cpp`, `src/providers/twitch/TwitchChannel.hpp/.cpp`, `src/messages/Message.hpp/.cpp`, `MessageElement.hpp`, `layouts/MessageLayout.hpp/.cpp`, `layouts/MessageLayoutElement.hpp/.cpp`, `src/widgets/helper/ChannelView.hpp/.cpp`, `src/singletons/Settings.hpp`, `WindowManager.cpp`, `src/widgets/settingspages/GeneralPage.cpp`. `docs/` and `tests/src/Plugins.cpp` list the new flag for plugins.
+   - **Behavior Notes**:
+     - Channels that repeat messages of another one (reply thread popup, usercard) have no threads of their own, so they don't count again.
+     - Only replies that are loaded count. A reply whose thread starts before the loaded history isn't linked to it, also not after loading earlier messages.
+     - The label isn't part of the text: it's never copied. Collapsed messages don't show it until they're expanded.
+     - `/reply` used to replace an existing thread of the message with a new one, which split its replies. It now uses `getOrCreateThread`.
+   - **Tests**: `TwitchChannel.ReplyCounts*`, `MessageLayout.ReplyCountLabel`.
