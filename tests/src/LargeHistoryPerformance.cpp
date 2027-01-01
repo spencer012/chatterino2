@@ -18,6 +18,7 @@
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
 #include "messages/MessageElement.hpp"
+#include "messages/MessageThread.hpp"
 #include "mocks/BaseApplication.hpp"
 #include "mocks/TwitchIrcServer.hpp"
 #include "singletons/Settings.hpp"
@@ -278,4 +279,49 @@ TEST(LargeHistoryPerformance, DISABLED_Interactions)
         next += 50;
         channel->fillInMissingMessages(recent);
     });
+}
+
+TEST(LargeHistoryPerformance, DISABLED_Replies)
+{
+    constexpr size_t COUNT = 500'000;
+    MockApplication app;
+    app.settings.enableSmoothScrolling = false;
+
+    auto channel = std::make_shared<TwitchChannel>("test");
+    channel->setMessageLimit(COUNT);
+    size_t next = 0;
+    while (next < COUNT)
+    {
+        channel->addMessage(makeMessage(next++), MessageContext::Repost);
+    }
+
+    ChannelView view(nullptr, ChannelView::Context::None, COUNT);
+    view.resize(400, 800);
+    view.setChannel(channel);
+    view.show();
+    view.grab();
+    // The first reply of a thread needs the index anyway
+    std::ignore = channel->findMessageByID(u"build the index");
+    const auto nothing = [] {};
+
+    measure("append a message and paint", nothing, [&] {
+        channel->addMessage(makeMessage(next++), MessageContext::Repost);
+        view.grab();
+    });
+
+    std::shared_ptr<MessageThread> thread;
+    const auto reply = [&] {
+        auto msg = makeMessage(next++);
+        msg->replyThread = thread;
+        msg->replyParent = thread->root();
+        thread->addToThread(MessagePtr(msg));
+        channel->addMessage(msg, MessageContext::Repost);
+        view.grab();
+    };
+    thread = channel->getOrCreateThread(channel->getMessageSnapshot(5)[0]);
+    measure("append a reply to a visible message and paint", nothing, reply);
+    thread =
+        channel->getOrCreateThread(channel->getMessageSnapshot()[COUNT / 2]);
+    measure("append a reply to an old message and paint", nothing, reply);
+    EXPECT_GE(thread->root()->replyCount, 12);
 }

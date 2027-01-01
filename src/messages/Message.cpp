@@ -67,6 +67,7 @@ std::shared_ptr<Message> Message::clone() const
     cloned->replyThread = this->replyThread;
     cloned->replyParent = this->replyParent;
     cloned->count = this->count;
+    cloned->replyCount = this->replyCount;
     cloned->reward = this->reward;
     cloned->bits = this->bits;
     cloned->announcementColor = this->announcementColor;
@@ -120,6 +121,11 @@ QJsonObject Message::toJson() const
     if (this->replyThread)
     {
         msg["replyThread"_L1] = this->replyThread->toJson();
+    }
+
+    if (this->replyCount > 0)
+    {
+        msg["replyCount"_L1] = this->replyCount;
     }
 
     if (this->replyParent)

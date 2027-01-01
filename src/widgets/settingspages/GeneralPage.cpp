@@ -261,6 +261,11 @@ void GeneralPage::initLayout(GeneralPageView &layout)
         ->setTooltip("Show a reply button next to every chat message")
         ->addTo(layout);
 
+    SettingWidget::checkbox("Show number of replies", s.showReplyCount)
+        ->setTooltip("Show \"2 replies\" after messages that were replied to. "
+                     "Click it to open the thread.")
+        ->addTo(layout);
+
     auto removeTabSeq = getApp()->getHotkeys()->getDisplaySequence(
         HotkeyCategory::Window, "removeTab");
     QString removeTabShortcut = "an assigned hotkey (Window -> remove tab)";

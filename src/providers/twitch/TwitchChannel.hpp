@@ -649,6 +649,7 @@ private:
 
 protected:
     void messageRemovedFromStart(const MessagePtr &msg) override;
+    void messagesAdded(std::span<const MessagePtr> messages) override;
 
     Atomic<std::shared_ptr<const EmoteMap>> localTwitchEmotes_;
     Atomic<QString> localTwitchEmoteSetID_;

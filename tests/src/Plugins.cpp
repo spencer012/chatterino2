@@ -930,6 +930,7 @@ TEST_F(PluginTest, MessageElementFlag)
                          "None=0x0,"
                          "RepliedMessage=0x100000000,"
                          "ReplyButton=0x200000000,"
+                         "ReplyCount=0x400000000,"
                          "SubscriptionHeader=0x10000000000,"
                          "Text=0x2,"
                          "Timestamp=0x8,"

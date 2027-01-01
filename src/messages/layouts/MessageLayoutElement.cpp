@@ -763,4 +763,128 @@ size_t ReplyCurveLayoutElement::getSelectionIndexCount() const
     return 1;
 }
 
+//
+// REPLY COUNT
+//
+
+namespace {
+
+constexpr FontStyle REPLY_COUNT_STYLE = FontStyle::ChatMediumSmall;
+constexpr qreal REPLY_ARROW_WIDTH = 10;
+constexpr qreal REPLY_ARROW_SPACING = 3;
+
+QString replyCountLabel(size_t count)
+{
+    return count == 1 ? QStringLiteral("1 reply")
+                      : QStringLiteral("%1 replies").arg(count);
+}
+
+QSizeF replyCountSize(const QString &label, float scale)
+{
+    const auto metrics =
+        getApp()->getFonts()->getFontMetrics(REPLY_COUNT_STYLE, scale);
+    return {
+        ((REPLY_ARROW_WIDTH + REPLY_ARROW_SPACING) * scale) +
+            metrics.horizontalAdvance(label),
+        metrics.height(),
+    };
+}
+
+}  // namespace
+
+ReplyCountLayoutElement::ReplyCountLayoutElement(MessageElement &creator,
+                                                 size_t count,
+                                                 const QColor &color,
+                                                 float scale)
+    : MessageLayoutElement(creator,
+                           replyCountSize(replyCountLabel(count), scale))
+    , label_(replyCountLabel(count))
+    , color_(color)
+    , scale_(scale)
+{
+    this->setTrailingSpace(false);
+}
+
+const QString &ReplyCountLayoutElement::label() const
+{
+    return this->label_;
+}
+
+void ReplyCountLayoutElement::paint(QPainter &painter,
+                                    const MessageColors & /*messageColors*/)
+{
+    const auto font =
+        getApp()->getFonts()->getFont(REPLY_COUNT_STYLE, this->scale_);
+    const auto metrics =
+        getApp()->getFonts()->getFontMetrics(REPLY_COUNT_STYLE, this->scale_);
+    const auto rect = this->getRect();
+    const auto baseline = rect.y() + metrics.ascent();
+
+    // An arrow that comes from below and points to the left
+    const auto width = (REPLY_ARROW_WIDTH - 1) * this->scale_;
+    const auto head = width * 0.33;
+    const auto left = rect.left() + (0.5 * this->scale_);
+    const auto y = baseline - (metrics.xHeight() * 0.75);
+    QPainterPath path;
+    path.moveTo(left + head, y - head);
+    path.lineTo(left, y);
+    path.lineTo(left + head, y + head);
+    path.moveTo(left, y);
+    path.lineTo(left + (width * 0.6), y);
+    path.quadTo(QPointF(left + width, y), QPointF(left + width, y + head));
+
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(this->color_, 1.25 * this->scale_, Qt::SolidLine,
+                        Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPath(path);
+    painter.restore();
+
+    painter.setPen(this->color_);
+    painter.setFont(font);
+    painter.drawText(
+        QPointF(rect.left() +
+                    ((REPLY_ARROW_WIDTH + REPLY_ARROW_SPACING) * this->scale_),
+                baseline),
+        this->label_);
+}
+
+bool ReplyCountLayoutElement::paintAnimated(QPainter & /*painter*/,
+                                            qreal /*yOffset*/)
+{
+    return false;
+}
+
+int ReplyCountLayoutElement::getMouseOverIndex(QPointF abs) const
+{
+    if (abs.x() >= this->getRect().center().x())
+    {
+        return static_cast<int>(this->getSelectionIndexCount());
+    }
+
+    return 0;
+}
+
+qreal ReplyCountLayoutElement::getXFromIndex(size_t index)
+{
+    if (index == 0)
+    {
+        return this->getRect().left();
+    }
+
+    return this->getRect().right();
+}
+
+void ReplyCountLayoutElement::addCopyTextToString(QString & /*str*/,
+                                                  uint32_t /*from*/,
+                                                  uint32_t /*to*/) const
+{
+}
+
+size_t ReplyCountLayoutElement::getSelectionIndexCount() const
+{
+    return 1;
+}
+
 }  // namespace chatterino

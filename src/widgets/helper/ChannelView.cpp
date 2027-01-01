@@ -1400,6 +1400,12 @@ void ChannelView::setChannel(const ChannelPtr &underlyingChannel,
             this->clearMessages();
         });
 
+    // The replies themselves might not be shown here
+    this->channelConnections_.managedConnect(
+        underlyingChannel->replyCountsChanged, [this] {
+            this->queueLayout();
+        });
+
     const auto nMessagesAdded = prepared.layouts.size();
     this->channel_->resetMessages(std::move(prepared.messages));
     this->messages_.assign(std::move(prepared.layouts));
@@ -1913,6 +1919,12 @@ MessageElementFlags ChannelView::getFlags() const
         // Don't show inline replies within the ReplyThreadPopup
         // or if they're hidden
         flags.unset(MessageElementFlag::RepliedMessage);
+    }
+
+    if (this->context_ == Context::ReplyThread)
+    {
+        // The replies are right below
+        flags.unset(MessageElementFlag::ReplyCount);
     }
 
     if (!this->canReplyToMessages())
@@ -3590,9 +3602,9 @@ void ChannelView::addMessageContextMenuItems(QMenu *menu,
         }
 
         if (const auto &messagePtr = layout->getMessagePtr();
-            messagePtr->replyThread != nullptr)
+            messagePtr->replyThread != nullptr || messagePtr->replyCount > 0)
         {
-            menu->addAction("View &thread", [this, &messagePtr] {
+            menu->addAction("View &thread", [this, messagePtr] {
                 this->showReplyThreadPopup(messagePtr);
             });
         }
@@ -4316,9 +4328,59 @@ void ChannelView::navigateReplyTarget(const MessagePtr &current,
     }
 }
 
+std::shared_ptr<MessageThread> ChannelView::findReplyThread(
+    const MessagePtr &message) const
+{
+    if (message == nullptr)
+    {
+        return nullptr;
+    }
+    if (message->replyThread != nullptr)
+    {
+        return message->replyThread;
+    }
+    if (message->replyCount == 0)
+    {
+        return nullptr;
+    }
+
+    // The first message of a thread doesn't know the thread, only its channel
+    // does. This view might show messages of other channels (e.g. /mentions).
+    const auto findIn =
+        [&](const ChannelPtr &channel) -> std::shared_ptr<MessageThread> {
+        const auto *tc = dynamic_cast<const TwitchChannel *>(channel.get());
+        if (tc == nullptr)
+        {
+            return nullptr;
+        }
+        const auto it = tc->threads().find(message->id);
+        return it == tc->threads().end() ? nullptr : it->second.lock();
+    };
+    if (auto thread = findIn(this->underlyingChannel_))
+    {
+        return thread;
+    }
+    if (this->split_)
+    {
+        if (auto thread = findIn(this->split_->getChannel()))
+        {
+            return thread;
+        }
+    }
+    if (auto thread = findIn(
+            getApp()->getTwitch()->getChannelOrEmpty(message->channelName)))
+    {
+        return thread;
+    }
+
+    // The replies aren't loaded anymore
+    return std::make_shared<MessageThread>(message);
+}
+
 void ChannelView::showReplyThreadPopup(const MessagePtr &message)
 {
-    if (message == nullptr || message->replyThread == nullptr)
+    auto thread = this->findReplyThread(message);
+    if (thread == nullptr)
     {
         return;
     }
@@ -4334,7 +4396,7 @@ void ChannelView::showReplyThreadPopup(const MessagePtr &message)
     auto *popup =
         new ReplyThreadPopup(getSettings()->autoCloseThreadPopup, this->split_);
 
-    popup->setThread(message->replyThread);
+    popup->setThread(std::move(thread));
 
     QPoint offset(int(150 * this->scale()), int(70 * this->scale()));
     popup->showAndMoveTo(QCursor::pos() - offset,

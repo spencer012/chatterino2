@@ -127,6 +127,72 @@ TEST(TextElement, BasicCase)
     EXPECT_EQ(wordEnd, 3);
 }
 
+TEST(MessageLayout, ReplyCountLabel)
+{
+    MessageLayoutTest test("abc");
+    auto &layout = *test.layout;
+    const MessageColors colors;
+    const auto relayout = [&](MessageElementFlags flags) {
+        return layout.layout(
+            {
+                .messageColors = colors,
+                .flags = flags,
+                .width = WIDTH,
+                .scale = 1,
+                .imageScale = 1,
+            },
+            false);
+    };
+    const auto findLabel = [&]() -> const ReplyCountLayoutElement * {
+        for (int x = 0; x < WIDTH; x++)
+        {
+            if (const auto *label =
+                    dynamic_cast<const ReplyCountLayoutElement *>(
+                        layout.getElementAt(
+                            QPointF(x, layout.getHeight() / 2.0))))
+            {
+                return label;
+            }
+        }
+        return nullptr;
+    };
+    const auto copy = [&] {
+        QString text;
+        layout.addSelectionText(text);
+        return text.trimmed();
+    };
+    const MessageElementFlags flags{MessageElementFlag::Text,
+                                    MessageElementFlag::ReplyCount};
+
+    relayout(flags);
+    EXPECT_FALSE(relayout(flags));
+    EXPECT_EQ(findLabel(), nullptr);
+
+    // Only a changed count needs a new layout
+    layout.getMessage()->replyCount = 1;
+    EXPECT_TRUE(relayout(flags));
+    EXPECT_FALSE(relayout(flags));
+    ASSERT_NE(findLabel(), nullptr);
+    EXPECT_EQ(findLabel()->label(), "1 reply");
+    EXPECT_EQ(findLabel()->getLink().type, Link::ViewThread);
+    EXPECT_EQ(copy(), "abc");
+
+    layout.getMessage()->replyCount = 12;
+    EXPECT_TRUE(relayout(flags));
+    ASSERT_NE(findLabel(), nullptr);
+    EXPECT_EQ(findLabel()->label(), "12 replies");
+
+    // Turned off
+    EXPECT_TRUE(relayout(MessageElementFlag::Text));
+    EXPECT_EQ(findLabel(), nullptr);
+
+    // Hidden messages stay hidden
+    getSettings()->hideModerated = true;
+    layout.getMessage()->flags.set(MessageFlag::Disabled);
+    EXPECT_TRUE(relayout(flags));
+    EXPECT_EQ(findLabel(), nullptr);
+}
+
 TEST(ImageLayout, AnimatedBasePreservesStaticOverlayAndFrameTiming)
 {
     MockApplication app;

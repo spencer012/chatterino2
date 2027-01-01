@@ -39,6 +39,22 @@ QColor blendColors(const QColor &base, const QColor &apply)
                    base.blueF() * (1 - alpha) + apply.blueF() * alpha);
     return result;
 }
+
+void addReplyCount(MessageLayoutContainer &container,
+                   const MessageLayoutContext &ctx, uint16_t count)
+{
+    // Every label shares this, so that only the few messages with replies that
+    // are on screen need memory for it.
+    static TextElement creator(QString(), MessageElementFlag::ReplyCount);
+    static const Link link(Link::ViewThread, QString());
+
+    auto *element = new ReplyCountLayoutElement(
+        creator, count,
+        MessageColor(MessageColor::Link).getColor(ctx.messageColors),
+        container.getScale());
+    element->setLink(link);
+    container.addElement(element);
+}
 }  // namespace
 
 MessageLayout::MessageLayout(MessagePtr message)
@@ -119,6 +135,9 @@ bool MessageLayout::layout(const MessageLayoutContext &ctx,
 
     // check if an image was loaded
     layoutRequired |= this->container_ && this->container_->hasOutdatedImages();
+
+    // check if the message was replied to
+    layoutRequired |= this->replyCount_ != this->message_->replyCount;
     this->imageScale_ = ctx.imageScale;
 
     if (!layoutRequired)
@@ -174,6 +193,7 @@ void MessageLayout::actuallyLayout(const MessageLayoutContext &ctx)
                                   messageFlags);
     const UnloadedImageCollector collector(this->container_->unloadedImages());
 
+    bool hidden = true;
     for (const auto &element : this->message_->elements)
     {
         if (hideModerated && this->message_->flags.has(MessageFlag::Disabled))
@@ -224,6 +244,14 @@ void MessageLayout::actuallyLayout(const MessageLayoutContext &ctx)
         }
 
         element->addToContainer(*this->container_, ctx);
+        hidden = false;
+    }
+
+    this->replyCount_ = this->message_->replyCount;
+    if (!hidden && this->replyCount_ > 0 &&
+        ctx.flags.has(MessageElementFlag::ReplyCount))
+    {
+        addReplyCount(*this->container_, ctx, this->replyCount_);
     }
 
     if (this->height_ != this->container_->getHeight())

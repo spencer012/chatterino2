@@ -239,4 +239,31 @@ private:
     const float neededMargin_;
 };
 
+/// An arrow and the number of replies to a message. It isn't part of the
+/// message's text, so it's never copied.
+class ReplyCountLayoutElement : public MessageLayoutElement
+{
+public:
+    ReplyCountLayoutElement(MessageElement &creator, size_t count,
+                            const QColor &color, float scale);
+
+    const QString &label() const;
+
+protected:
+    void paint(QPainter &painter, const MessageColors &messageColors) override;
+    bool paintAnimated(QPainter &painter, qreal yOffset) override;
+    int getMouseOverIndex(QPointF abs) const override;
+    qreal getXFromIndex(size_t index) override;
+    void addCopyTextToString(QString &str, uint32_t from = 0,
+                             uint32_t to = UINT32_MAX) const override;
+    size_t getSelectionIndexCount() const override;
+
+private:
+    /// Not MessageLayoutElement::getText(), because that would be reordered in
+    /// right-to-left messages
+    const QString label_;
+    const QColor color_;
+    const float scale_;
+};
+
 }  // namespace chatterino

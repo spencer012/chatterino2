@@ -111,6 +111,14 @@ struct Message {
     ReplyStatus isReplyable() const;
     uint32_t count = 1;
 
+    /// How many replies to this message were added to its channel. For the
+    /// start of a thread, that's every message in the thread.
+    ///
+    /// Updated by the TwitchChannel (on the GUI thread). Layouts compare it
+    /// with the number they show. This and `frozen` fit in the padding after
+    /// `count`, so they don't make messages larger.
+    mutable uint16_t replyCount = 0;
+
     /// Can this message be modified?
     ///
     /// Our rendering and layout code expects messages to be mostly immutable.

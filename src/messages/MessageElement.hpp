@@ -156,6 +156,10 @@ enum class MessageElementFlag : int64_t {
     // for the reply button element
     ReplyButton = (1LL << 33),
 
+    /// The "2 replies" label after messages that were replied to.
+    /// It's added by the MessageLayout, messages don't have an element for it.
+    ReplyCount = (1LL << 34),
+
     // (1LL << 36) is occupied by BadgeSevenTV
 
     /// The timestamp in the header (i.e. top part of the "Announcement" message)

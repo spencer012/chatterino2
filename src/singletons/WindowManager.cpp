@@ -154,6 +154,7 @@ WindowManager::WindowManager(const Args &appArgs_, const Paths &paths,
     this->updateWordTypeMaskListener.add(settings.enableEmoteImages);
     this->updateWordTypeMaskListener.add(settings.lowercaseDomains);
     this->updateWordTypeMaskListener.add(settings.showReplyButton);
+    this->updateWordTypeMaskListener.add(settings.showReplyCount);
 
     this->forceLayoutChannelViewsListener.add(
         settings.moderationActions.delayedItemsChanged);
@@ -281,6 +282,7 @@ void WindowManager::updateWordTypeMask()
     // replies
     flags.set(MEF::RepliedMessage);
     flags.set(settings->showReplyButton ? MEF::ReplyButton : MEF::None);
+    flags.set(settings->showReplyCount ? MEF::ReplyCount : MEF::None);
 
     // misc
     flags.set(MEF::AlwaysShow);

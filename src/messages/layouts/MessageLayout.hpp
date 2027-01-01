@@ -130,6 +130,8 @@ private:
     std::unique_ptr<MessageLayoutContainer> container_;
     std::unique_ptr<QPixmap> buffer_;
     bool bufferValid_ = false;
+    /// The Message::replyCount this was laid out with
+    uint16_t replyCount_ = 0;
 
     qreal height_ = 0;
     int currentLayoutWidth_ = -1;

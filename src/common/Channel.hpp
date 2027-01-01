@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_map>
 
 namespace chatterino {
@@ -88,6 +89,8 @@ public:
         filledInMessages;
     pajlada::Signals::NoArgSignal displayNameChanged;
     pajlada::Signals::NoArgSignal messagesCleared;
+    /// Invoked after Message::replyCount of messages in this channel changed
+    pajlada::Signals::NoArgSignal replyCountsChanged;
     pajlada::Signals::Signal<size_t> messageLimitChanged;
 
     Type getType() const;
@@ -195,6 +198,9 @@ public:
 protected:
     virtual void onConnected();
     virtual void messageRemovedFromStart(const MessagePtr &msg);
+    /// Called after @a messages were added (but not for replacements), before
+    /// the signals are invoked.
+    virtual void messagesAdded(std::span<const MessagePtr> messages);
     QString platform_;
 
 private:

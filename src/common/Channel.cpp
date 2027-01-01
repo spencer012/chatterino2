@@ -271,6 +271,7 @@ void Channel::addMessage(MessagePtr message, MessageContext context,
         // This evicts the oldest tag if a message was evicted
         this->userTags_.push_back(userTag(*message));
     }
+    this->messagesAdded({&message, 1});
 
     this->messageAppended.invoke(message, overridingFlags);
 }
@@ -381,6 +382,7 @@ void Channel::addMessagesAtStart(const std::vector<MessagePtr> &_messages)
 
     if (addedMessages.size() != 0)
     {
+        this->messagesAdded(addedMessages);
         this->messagesAddedAtStart.invoke(addedMessages);
     }
 }
@@ -426,6 +428,7 @@ void Channel::fillInMissingMessages(const std::vector<MessagePtr> &messages)
         // at the front in order
         this->messages_.pushFront(messages);
         this->invalidateIndices();
+        this->messagesAdded(messages);
         this->filledInMessages.invoke(messages, FilledInRange{});
         return;
     }
@@ -531,6 +534,8 @@ void Channel::fillInMissingMessages(const std::vector<MessagePtr> &messages)
         }
     }
 
+    this->messagesAdded(incoming);
+
     const auto removed = std::min(evicted.size(), firstChanged);
     this->filledInMessages.invoke(incoming,
                                   FilledInRange{
@@ -590,6 +595,11 @@ void Channel::unindexMessageID(const MessagePtr &message)
 void Channel::indexReplacement(size_t index, const MessagePtr &prev,
                                const MessagePtr &replacement)
 {
+    if (prev->id == replacement->id)
+    {
+        replacement->replyCount =
+            std::max(replacement->replyCount, prev->replyCount);
+    }
     if (this->messageIDIndexValid_)
     {
         this->unindexMessageID(prev);
@@ -851,6 +861,10 @@ void Channel::onConnected()
 }
 
 void Channel::messageRemovedFromStart(const MessagePtr &msg)
+{
+}
+
+void Channel::messagesAdded(std::span<const MessagePtr> /*messages*/)
 {
 }
 

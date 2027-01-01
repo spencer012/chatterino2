@@ -62,6 +62,10 @@
 #include <QTimer>
 #include <rapidjson/document.h>
 
+#include <algorithm>
+#include <limits>
+#include <ranges>
+#include <unordered_map>
 #include <unordered_set>
 
 using namespace Qt::StringLiterals;
@@ -1406,6 +1410,90 @@ void TwitchChannel::messageRemovedFromStart(const MessagePtr &msg)
         {
             this->threads_.erase(msg->replyThread->rootId());
         }
+    }
+}
+
+void TwitchChannel::messagesAdded(std::span<const MessagePtr> messages)
+{
+    // Most messages aren't replies
+    if (std::ranges::none_of(messages, [](const auto &msg) {
+            return msg->replyThread != nullptr;
+        }))
+    {
+        return;
+    }
+
+    std::unordered_map<QString, size_t> newReplies;
+    for (const auto &msg : messages)
+    {
+        // Channels that only show messages of another one (like the reply
+        // thread popup) don't have threads. Counting there again would be
+        // wrong.
+        if (!msg->replyThread ||
+            !this->threads_.contains(msg->replyThread->rootId()))
+        {
+            continue;
+        }
+
+        const auto &rootID = msg->replyThread->rootId();
+        ++newReplies[rootID];
+        if (msg->replyParent && msg->replyParent->id != rootID)
+        {
+            ++newReplies[msg->replyParent->id];
+        }
+    }
+    if (newReplies.empty())
+    {
+        return;
+    }
+
+    bool changed = false;
+    bool changedMentions = false;
+    const auto addReplies = [&](const Message &msg, size_t count) {
+        msg.replyCount = static_cast<uint16_t>(std::min<size_t>(
+            msg.replyCount + count, std::numeric_limits<uint16_t>::max()));
+        changed = true;
+        changedMentions |= msg.flags.has(MessageFlag::Highlighted);
+    };
+
+    // In a loaded history, the messages are usually next to their replies.
+    // Looking there first avoids a search through the channel for each one.
+    if (messages.size() > 1)
+    {
+        for (const auto &msg : messages | std::views::reverse)
+        {
+            const auto it = newReplies.find(msg->id);
+            if (it == newReplies.end())
+            {
+                continue;
+            }
+            addReplies(*msg, it->second);
+            newReplies.erase(it);
+            if (newReplies.empty())
+            {
+                break;
+            }
+        }
+    }
+    for (const auto &[id, count] : newReplies)
+    {
+        // Not `MessageThread::root()`: that one may have been replaced
+        if (const auto msg = this->findMessageByID(id))
+        {
+            addReplies(*msg, count);
+        }
+    }
+
+    if (changed)
+    {
+        this->replyCountsChanged.invoke();
+    }
+    if (changedMentions)
+    {
+        getApp()
+            ->getTwitch()
+            ->getMentionsChannel()
+            ->replyCountsChanged.invoke();
     }
 }
 

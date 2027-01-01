@@ -45,6 +45,7 @@ struct Message;
 using MessagePtr = std::shared_ptr<const Message>;
 
 class MessageLayout;
+class MessageThread;
 using MessageLayoutPtr = std::shared_ptr<MessageLayout>;
 using MessageLayoutSnapshot = MessageViewQueue<MessageLayoutPtr>::Snapshot;
 
@@ -433,6 +434,9 @@ private:
 
     void setInputReply(const MessagePtr &message);
     void showReplyThreadPopup(const MessagePtr &message);
+    /// Returns the thread @a message is part of or started, or null
+    std::shared_ptr<MessageThread> findReplyThread(
+        const MessagePtr &message) const;
     bool canReplyToMessages() const;
 
     void updateID();
