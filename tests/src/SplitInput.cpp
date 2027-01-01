@@ -730,6 +730,38 @@ TEST_F(PopupCycleFixture, StashAndRestore)
     EXPECT_FALSE(this->stashButton()->isVisible());
 }
 
+TEST_F(PopupCycleFixture, StashButtonLeavesTheWidthToTheText)
+{
+    this->setChannel(std::make_shared<RecordingChannel>());
+    this->split.resize(1000, 400);
+
+    const auto settle = [] {
+        // Nested layouts are updated one after the other
+        for (int i = 0; i < 10; ++i)
+        {
+            QApplication::sendPostedEvents();
+            QApplication::processEvents();
+        }
+    };
+    const auto left = [this](const QWidget *widget) {
+        return widget->mapTo(&this->input, QPoint(0, 0)).x();
+    };
+    const auto textEnd = [&] {
+        return left(this->edit()) + this->edit()->width();
+    };
+
+    settle();
+    ASSERT_GE(this->input.width(), 990);
+    EXPECT_GT(textEnd(), 940);
+
+    this->split.setStash({{.text = "1"}});
+    settle();
+    ASSERT_TRUE(this->stashButton()->isVisible());
+    EXPECT_GT(textEnd(), 900);
+    EXPECT_LE(textEnd(), left(this->stashButton()));
+    EXPECT_GT(left(this->stashButton()) + this->stashButton()->width(), 960);
+}
+
 TEST_F(PopupCycleFixture, StashMenu)
 {
     auto channel = std::make_shared<RecordingChannel>();

@@ -469,7 +469,8 @@ void SplitInput::initLayout()
 
         auto buttons = box.emplace<QHBoxLayout>().withoutMargin();
         buttons->setSpacing(0);
-        buttons->addStretch(1);
+        // Don't add a stretch here, it would take space from the text
+        box->setAlignment(buttons.getElement(), Qt::AlignRight);
         this->ui_.stashButton = new StashButton;
         buttons->addWidget(this->ui_.stashButton);
         buttons->addWidget(this->ui_.emoteButton);
